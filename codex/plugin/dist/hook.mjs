@@ -5258,6 +5258,11 @@ function rolloutReads(path, tail) {
 // ../hooks/feed.ts
 var FEED_TTL_MS = 6 * 60 * 60 * 1e3;
 var MAX_FEED_FILE_BYTES = 256 * 1024;
+var HERDARCHY_FEED_STALE_MS = 24e4;
+var HERDARCHY_PREFIX = "herdarchy-";
+var STOPPED_KEY = "inbox/feed-stopped";
+var isHerdarchy = (source) => source.startsWith(HERDARCHY_PREFIX);
+var stoppedAsk = (source) => `Herdarchy ${source.slice(HERDARCHY_PREFIX.length)} is not running`;
 function parseFeed(text2) {
   try {
     const feed = JSON.parse(text2);
@@ -5309,6 +5314,7 @@ var patrolOwnerOf = (key) => {
 var patrolOwnerState = (state) => state === "queued" ? "working" : state;
 function applyFeed(ledger, feed, now, source = "") {
   if (feed.source === "meta-open-items") return applyMetaOpenItems(ledger, emptyMetaFeed, now, source);
+  if (isHerdarchy(feed.source)) return applyFeed(ledger, emptyFeed, now, source);
   const keys = new Set(feed.entries.map((e) => e.key));
   const owns = (f) => f.feedOwned === true && f.feedKey !== void 0 && f.feedSource === source;
   const staleClosed = ledger.closedFindings.some((f) => owns(f) && !keys.has(f.feedKey));
@@ -5384,6 +5390,7 @@ function applyFeedFiles(ledger, root, files, now, skippedPaths = []) {
   for (const source of sources)
     if (sourceUnder(source, root) && !present.has(source)) next = applyFeed(next, emptyFeed, now, source);
   for (const file of activeFiles) if (file.feed) next = applyFeed(next, file.feed, now, file.path);
+  next = applyHerdarchyFeeds(next, root, activeFiles, now);
   const validPaths = new Set(activeFiles.filter((file) => file.feed).map((file) => file.path));
   const carriedWarnings = (next.untrackedWork ?? []).filter(
     (w) => !sourceUnder(w.feedSource, root) || present.has(w.feedSource) && !validPaths.has(w.feedSource)
@@ -5418,8 +5425,63 @@ function applyFeedFiles(ledger, root, files, now, skippedPaths = []) {
       next = closeFinding(next, finding.id, { how: "update", outcome: "done: feed entry expired" }, now);
   return next;
 }
+function applyHerdarchyFeeds(ledger, root, files, now) {
+  const feeds = new Map((ledger.herdarchyFeeds ?? []).map((f) => [f.source, f]));
+  for (const { path, feed } of files)
+    if (feed && isHerdarchy(feed.source))
+      feeds.set(feed.source, { source: feed.source, feedSource: path, writtenAt: feed.writtenAt });
+  let next = ledger;
+  for (const seen of feeds.values())
+    if (sourceUnder(seen.feedSource, root))
+      next = applyHerdarchyFeed(
+        next,
+        seen,
+        files.find((f) => f.path === seen.feedSource),
+        now
+      );
+  const read = [...feeds.values()];
+  return JSON.stringify(read) === JSON.stringify(ledger.herdarchyFeeds ?? []) ? next : { ...next, herdarchyFeeds: read };
+}
+function applyHerdarchyFeed(ledger, seen, file, now) {
+  const isOwn = (i) => i.sourceManaged === true && i.feedSource === seen.feedSource;
+  const feed = file?.feed?.source === seen.source ? file.feed : null;
+  const rows = feed ? feed.entries.filter((e) => e.state !== "done" && e.state !== "idle" && e.key !== STOPPED_KEY).map((e) => ({ key: e.key, ask: e.title, detail: detailOf(e), at: e.at })) : file ? ledger.items.filter((i) => isOwn(i) && i.feedKey !== STOPPED_KEY).map((i) => ({ key: i.feedKey ?? "", ask: i.ask, detail: i.detail ?? "", at: i.at ?? 0 })) : [];
+  if (!file || now - seen.writtenAt > HERDARCHY_FEED_STALE_MS)
+    rows.push({
+      key: STOPPED_KEY,
+      ask: stoppedAsk(seen.source),
+      detail: file ? "Its feed has not changed for over 4 minutes, so what it reports will not show here." : "Its feed file is gone, so what it reports will not show here.",
+      at: seen.writtenAt
+    });
+  const keys = new Set(rows.map((r) => r.key));
+  let next = ledger.items.some((i) => isOwn(i) && !keys.has(i.feedKey ?? "")) ? { ...ledger, items: ledger.items.filter((i) => !isOwn(i) || keys.has(i.feedKey ?? "")) } : ledger;
+  for (const row of rows) {
+    const found = next.items.find((i) => isOwn(i) && i.feedKey === row.key);
+    if (found && found.ask === row.ask && found.detail === row.detail && found.at === row.at) continue;
+    const item = {
+      ...found,
+      id: found?.id ?? `i${next.nextId}`,
+      kind: "task",
+      label: null,
+      ask: row.ask,
+      detail: row.detail,
+      options: [],
+      rec: null,
+      helps: [],
+      turn: 0,
+      at: row.at,
+      from: "record",
+      sourceManaged: true,
+      feedKey: row.key,
+      feedSource: seen.feedSource
+    };
+    next = found ? { ...next, items: next.items.map((i) => i.id === found.id ? item : i) } : { ...next, items: [...next.items, item], nextId: next.nextId + 1 };
+  }
+  return next;
+}
 function clearRetiredSourceManaged(ledger, now, source) {
-  const matches = (entry) => entry.sourceManaged === true && (source === void 0 || entry.feedSource === source);
+  const herdarchy = new Set((ledger.herdarchyFeeds ?? []).map((f) => f.feedSource));
+  const matches = (entry) => entry.sourceManaged === true && !herdarchy.has(entry.feedSource ?? "") && (source === void 0 || entry.feedSource === source);
   let next = ledger.items.some(matches) ? { ...ledger, items: ledger.items.filter((i) => !matches(i)) } : ledger;
   for (const finding of next.findings)
     if (matches(finding))

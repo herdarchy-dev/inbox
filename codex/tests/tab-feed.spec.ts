@@ -3,7 +3,7 @@ import { after, test } from 'node:test'
 import { h, render } from 'preact'
 import { Window } from 'happy-dom'
 
-import { applyFeed, parseFeed } from '../../hooks/feed'
+import { applyFeed, applyFeedFiles, parseFeed } from '../../hooks/feed'
 import { EMPTY } from '../../hooks/ledger'
 import { viewOf } from '../src/core'
 import { emptyState } from '../src/state'
@@ -69,4 +69,41 @@ test('the Codex tab draws untracked live work as a warning banner', () => {
   render(h(TabBar, { v: view }), root)
   assert.match(root.textContent ?? '', /Untracked work/)
   assert.match(root.textContent ?? '', /meta-worker/)
+})
+
+test('the Codex tab lists Herdarchy feed lines as tasks in Asks and counts them on its badge, and leaves other feeds out', () => {
+  const now = Date.now()
+  const state = emptyState('s1')
+  const file = (source: string, title: string) => ({
+    path: `/feeds/${source}.json`,
+    feed: parseFeed(
+      JSON.stringify({
+        version: 1,
+        source,
+        writtenAt: now,
+        entries: [{ key: `${source}/1`, state: 'blocked', title, detail: 'Waiting.', at: now }],
+      }),
+    ),
+  })
+  state.ledger = applyFeedFiles(
+    EMPTY,
+    '/feeds',
+    [
+      file('herdarchy-mail', 'worker-a has not answered meta'),
+      file('herdarchy-patrol', 'worker-b is stuck on a dialog'),
+      file('herdr-meta-patrol', 'Train the model'),
+    ],
+    now,
+  )
+  const view = { ...viewOf(state, now), thread: 's1', devPage: '', isFetchingPrs: false, isGhMissing: false }
+  assert.deepEqual(
+    view.needsYou.tasks.map(row => row.title),
+    ['worker-a has not answered meta', 'worker-b is stuck on a dialog'],
+  )
+  assert.equal(view.needsYou.count, 2)
+  tabState.view = view
+  tabState.tab = 'needsYou'
+  const root = document.createElement('div')
+  render(h(TabBar, { v: view }), root)
+  assert.equal(root.querySelector('.count.tone-needsYou')?.textContent, '2')
 })

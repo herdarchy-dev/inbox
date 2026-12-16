@@ -20,6 +20,7 @@ export const CLAUDE_CODE_SUPPORT: ClientSupport['support'] = {
   'account-pr-list': { kind: 'full' },
   'feed-findings': { kind: 'full' },
   'meta-active-items': { kind: 'full' },
+  'herdarchy-feed-asks': { kind: 'full' },
   'meta-default-feed': { kind: 'full' },
   'untracked-work-warning': { kind: 'full' },
   'prs-empty-hint': { kind: 'full' },

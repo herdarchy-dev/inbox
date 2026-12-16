@@ -133,6 +133,11 @@ export type Ledger = {
   untrackedWork?: { key: string; title: string; detail: string; at: number; feedSource: string }[]
   /** Live owner and machine snapshots from `herdr-meta-patrol` feed files, including idle and done roots. */
   patrolOwners?: PatrolOwnerSnapshot[]
+  /**
+   * Each Herdarchy feed this inbox has read (a `source` that starts with `herdarchy-`), its file and its last
+   * `writtenAt`. A feed is listed once first read; a listed feed that is gone or stale adds an ask that says it stopped.
+   */
+  herdarchyFeeds?: { source: string; feedSource: string; writtenAt: number }[]
   /** PRs this session created or linked, as "owner/repo#123", until the person dismisses one. The PRs tab leaves out those `isLeftOut` names. */
   prs: string[]
   /** The order the agent set for the PRs tab with `order_prs`, or null for the tab's own order. The tab also shows the PRs it ranks, which are not in `prs` unless the session linked them. */
