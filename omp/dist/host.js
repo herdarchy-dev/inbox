@@ -5416,6 +5416,7 @@ function emptySession() {
   return {
     ledger: EMPTY,
     taskTree: [],
+    askHandoffSources: [],
     taskTreeProjectionVersion: 0,
     taskTreeProjectionInvalidAt: null,
     taskTreeProjectionInvalidReported: false,
@@ -5503,6 +5504,7 @@ function sessionFields(saved, views) {
   return {
     ledger,
     taskTree,
+    askHandoffSources: Array.isArray(saved.askHandoffSources) ? [...new Set(saved.askHandoffSources.filter((id) => typeof id === "string"))] : [],
     taskTreeProjectionVersion: Number.isSafeInteger(saved.taskTreeProjectionVersion) && saved.taskTreeProjectionVersion >= 0 ? saved.taskTreeProjectionVersion : 0,
     taskTreeProjectionInvalidAt: Number.isSafeInteger(saved.taskTreeProjectionInvalidAt) && saved.taskTreeProjectionInvalidAt >= 0 ? saved.taskTreeProjectionInvalidAt : null,
     taskTreeProjectionInvalidReported: saved.taskTreeProjectionInvalidReported === true,
