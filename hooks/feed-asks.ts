@@ -75,17 +75,15 @@ export function applyAsksFeeds(
         ...(feed.staleAfterMs !== undefined ? { staleAfterMs: feed.staleAfterMs } : {}),
         ...(feed.noExpiry ? { noExpiry: true } : {}),
       })
+    else if (feed) feeds.delete(path)
 
   let next = ledger
-  for (const seen of feeds.values())
-    if (sourceUnder(seen.feedSource, root))
-      next = applyAsksFeed(
-        next,
-        seen,
-        files.find(f => f.path === seen.feedSource),
-        now,
-        feedTtlMs,
-      )
+  for (const seen of [...feeds.values()])
+    if (sourceUnder(seen.feedSource, root)) {
+      const file = files.find(f => f.path === seen.feedSource)
+      next = applyAsksFeed(next, seen, file, now, feedTtlMs)
+      if (!file && seen.staleAfterMs === undefined) feeds.delete(seen.feedSource)
+    }
 
   next = applyUnwatchedRejections(next, root, files, feeds, now)
 
@@ -123,7 +121,7 @@ function applyAsksFeed(
         at: Math.min(...hidden.map(e => e.at)),
       })
     }
-  } else if (file) {
+  } else if (file && (file.feed === undefined || file.feed === null)) {
     for (const i of ledger.items) {
       if (!isOwn(i) || i.feedKey === STOPPED_KEY || i.feedKey === REJECTED_KEY) continue
       if (!seen.noExpiry && now - (i.at ?? 0) >= feedTtlMs) continue

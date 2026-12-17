@@ -285,6 +285,34 @@ test('cuts overlong titles and details without splitting UTF-16 surrogate pairs'
   expect(out.detail).toBe(`b${'😀'.repeat(299)}`)
 })
 
+test('switching an asks feed to progress clears its asks and unwatches it; deleting a non-liveness asks feed unwatches it', () => {
+  const path = `${ROOT}/switch.json`
+  const asAsks = applyFeedFiles(EMPTY, ROOT, [{ path, feed: asksFeed('switch', 'Switch feed', NOW, [entry()]) }], NOW)
+  expect(asks(asAsks)).toEqual([entry().title])
+  expect(asAsks.watchedFeeds).toHaveLength(1)
+
+  const asProgress = applyFeedFiles(
+    asAsks,
+    ROOT,
+    [{ path, feed: progressFeed('switch', NOW + STALE_MS * 2, second) }],
+    NOW + STALE_MS * 2,
+  )
+  expect(asProgress.items).toEqual([])
+  expect(asProgress.watchedFeeds).toEqual([])
+  expect(asProgress.findings).toMatchObject([{ feedKey: second.key }])
+
+  const noStale = applyFeedFiles(
+    EMPTY,
+    ROOT,
+    [{ path, feed: asksFeed('switch', 'Switch feed', NOW, [entry()], { noExpiry: true }) }],
+    NOW,
+  )
+  expect(noStale.watchedFeeds).toHaveLength(1)
+  const deleted = applyFeedFiles(noStale, ROOT, [], NOW + 1_000)
+  expect(deleted.items).toEqual([])
+  expect(deleted.watchedFeeds).toEqual([])
+})
+
 test('feeds without target asks stay hidden Progress outside Asks regardless of source prefix', () => {
   for (const source of ['herdr-meta-patrol', 'claude-subagent-hook', 'herdarchy-legacy']) {
     const ledger = applyFeedFiles(

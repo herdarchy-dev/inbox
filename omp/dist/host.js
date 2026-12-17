@@ -1353,10 +1353,16 @@ function applyAsksFeeds(ledger, root, files, now, feedTtlMs) {
         ...feed.staleAfterMs !== undefined ? { staleAfterMs: feed.staleAfterMs } : {},
         ...feed.noExpiry ? { noExpiry: true } : {}
       });
+    else if (feed)
+      feeds.delete(path);
   let next = ledger;
-  for (const seen of feeds.values())
-    if (sourceUnder(seen.feedSource, root))
-      next = applyAsksFeed(next, seen, files.find((f) => f.path === seen.feedSource), now, feedTtlMs);
+  for (const seen of [...feeds.values()])
+    if (sourceUnder(seen.feedSource, root)) {
+      const file = files.find((f) => f.path === seen.feedSource);
+      next = applyAsksFeed(next, seen, file, now, feedTtlMs);
+      if (!file && seen.staleAfterMs === undefined)
+        feeds.delete(seen.feedSource);
+    }
   next = applyUnwatchedRejections(next, root, files, feeds, now);
   const read = [...feeds.values()];
   return JSON.stringify(read) === JSON.stringify(ledger.watchedFeeds ?? []) ? next : { ...next, watchedFeeds: read };
@@ -1379,7 +1385,7 @@ function applyAsksFeed(ledger, seen, file, now, feedTtlMs) {
         at: Math.min(...hidden.map((e) => e.at))
       });
     }
-  } else if (file) {
+  } else if (file && (file.feed === undefined || file.feed === null)) {
     for (const i of ledger.items) {
       if (!isOwn(i) || i.feedKey === STOPPED_KEY || i.feedKey === REJECTED_KEY)
         continue;
@@ -1722,7 +1728,7 @@ function applyFeed(ledger, feed, now, source = "") {
     let finding = next.findings.find((f) => owns(f) && f.feedKey === entry.key);
     const isClosed = next.closedFindings.some((f) => owns(f) && f.feedKey === entry.key);
     const isSettled = entry.state === "done" || entry.state === "idle";
-    if (!finding && (isSettled || isClosed || !feed.noExpiry && now - entry.at >= FEED_TTL_MS))
+    if (!finding && (isSettled || isClosed || now - entry.at >= FEED_TTL_MS))
       continue;
     const owner = entry.owner ?? (feed.source === "herdr-meta-patrol" ? patrolOwnerOf(entry.key) : null) ?? undefined;
     const updated = {

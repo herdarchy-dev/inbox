@@ -178,7 +178,7 @@ export function applyFeed(ledger: Ledger, feed: Feed, now: number, source = ''):
     let finding = next.findings.find(f => owns(f) && f.feedKey === entry.key)
     const isClosed = next.closedFindings.some(f => owns(f) && f.feedKey === entry.key)
     const isSettled = entry.state === 'done' || entry.state === 'idle'
-    if (!finding && (isSettled || isClosed || (!feed.noExpiry && now - entry.at >= FEED_TTL_MS))) continue
+    if (!finding && (isSettled || isClosed || now - entry.at >= FEED_TTL_MS)) continue
     const owner = entry.owner ?? (feed.source === 'herdr-meta-patrol' ? patrolOwnerOf(entry.key) : null) ?? undefined
     const updated: Finding = {
       ...finding,
