@@ -81,7 +81,8 @@ check "tests" claude plugin test "$DIR"
 # The Codex plugin in codex/: its committed bundles match its sources, its
 # types, and its tests. Its tools come from its own package.json.
 if [ -d "$DIR/codex/node_modules" ]; then
-    check "codex bundles" npm --prefix "$DIR/codex" run --silent check
+    # This is the same non-mutating bundle check run in plugin-tests.yml.
+    check "codex generated bundles" npm --prefix "$DIR/codex" run --silent check
     check "codex types" npm --prefix "$DIR/codex" run --silent types
     check "codex tests" npm --prefix "$DIR/codex" test --silent
     # The eval case files, with no model calls: every saved ledger loads, and every Compare case gives its press and
