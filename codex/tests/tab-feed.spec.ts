@@ -71,17 +71,18 @@ test('the Codex tab draws untracked live work as a warning banner', () => {
   assert.match(root.textContent ?? '', /meta-worker/)
 })
 
-test('the Codex tab lists Herdarchy feed lines as tasks in Asks and counts them on its badge, and leaves other feeds out', () => {
+test('the Codex tab lists asks feed lines as tasks in Asks and counts them on its badge, and leaves progress feeds out', () => {
   const now = Date.now()
   const state = emptyState('s1')
-  const file = (source: string, title: string) => ({
+  const file = (source: string, title: string, asks = false) => ({
     path: `/feeds/${source}.json`,
     feed: parseFeed(
       JSON.stringify({
         version: 1,
         source,
+        ...(asks ? { displayName: source, target: 'asks', noExpiry: true, staleAfterMs: 240_000 } : {}),
         writtenAt: now,
-        entries: [{ key: `${source}/1`, state: 'blocked', title, detail: 'Waiting.', at: now }],
+        entries: [{ key: `${source}/1`, state: 'working', title, detail: 'Waiting.', at: now }],
       }),
     ),
   })
@@ -89,9 +90,9 @@ test('the Codex tab lists Herdarchy feed lines as tasks in Asks and counts them 
     EMPTY,
     '/feeds',
     [
-      file('herdarchy-mail', 'worker-a has not answered meta'),
-      file('herdarchy-patrol', 'worker-b is stuck on a dialog'),
-      file('herdr-meta-patrol', 'Train the model'),
+      file('herdarchy-mail', 'worker-a has not answered meta', true),
+      file('herdarchy-patrol', 'worker-b is stuck on a dialog', true),
+      file('herdr-meta-patrol', 'Train the model', false),
     ],
     now,
   )

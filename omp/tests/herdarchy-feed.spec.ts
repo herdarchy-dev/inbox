@@ -8,21 +8,22 @@ import { deps, endWorld, makeCtx, pi, startWorld, state, w } from './host-harnes
 beforeEach(startWorld)
 afterEach(endWorld)
 
-test('Herdarchy feed lines are counted asks in the panel, a stale or gone feed says it stopped, and other feeds stay out', async () => {
+test('asks feed lines are counted asks in the panel, a stale or gone feed says it stopped, and progress feeds stay out', async () => {
   const root = join(w.dir, 'feeds')
   mkdirSync(root)
-  const write = (source: string, title: string, writtenAt: number) =>
+  const write = (source: string, title: string, writtenAt: number, displayName?: string) =>
     writeFileSync(
       join(root, `${source}.json`),
       JSON.stringify({
         version: 1,
         source,
+        ...(displayName ? { displayName, target: 'asks', noExpiry: true, staleAfterMs: 240_000 } : {}),
         writtenAt,
-        entries: [{ key: `${source}/1`, state: 'blocked', title, detail: 'Waiting.', at: writtenAt }],
+        entries: [{ key: `${source}/1`, state: 'working', title, detail: 'Waiting.', at: writtenAt }],
       }),
     )
-  write('herdarchy-mail', 'worker-a has not answered meta', w.clock)
-  write('herdarchy-patrol', 'worker-b is stuck on a dialog', w.clock - 300_000)
+  write('herdarchy-mail', 'worker-a has not answered meta', w.clock, 'Herdarchy mail')
+  write('herdarchy-patrol', 'worker-b is stuck on a dialog', w.clock - 300_000, 'Herdarchy patrol')
   write('herdr-meta-patrol', 'Train the model', w.clock)
   const inbox = createInbox(pi(), { ...deps(), feedPath: root })
   await inbox.feedWhenDue(makeCtx())

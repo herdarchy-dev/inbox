@@ -1,4 +1,5 @@
-import type { Finding, Item, Ledger, PatrolOwnerSnapshot, TaskOwnerState } from '../types'
+import type { Finding, Ledger, PatrolOwnerSnapshot, TaskOwnerState } from '../types'
+import { applyAsksFeeds, managedAsksSources } from './feed-asks'
 import { closeFinding } from './ledger-close'
 
 export type FeedEntry = {
@@ -12,92 +13,130 @@ export type FeedEntry = {
   signalKey?: string
 }
 type FeedWarning = { key: string; title: string; detail: string; at: number }
-export type Feed = { version: 1; source: string; writtenAt: number; entries: FeedEntry[]; warnings?: FeedWarning[] } & {
+export type Feed = {
+  version: 1
+  source: string
+  displayName?: string
+  target?: 'progress' | 'asks'
+  noExpiry?: boolean
+  staleAfterMs?: number
+  writtenAt: number
+  entries: FeedEntry[]
+  warnings?: FeedWarning[]
+} & {
   projected?: true
 }
-export type FeedFile = { path: string; feed: Feed | null | undefined }
+export type FeedFile = { path: string; feed: Feed | null | undefined; error?: string }
+type ParsedFeed = { feed: Feed; error?: undefined } | { feed: null; error: string }
 
 export const FEED_TTL_MS = 6 * 60 * 60 * 1000
 export const FEED_POLL_MS = 30_000
 export const MAX_FEED_FILE_BYTES = 256 * 1024
-/** How old a Herdarchy feed's `writtenAt` may get before Asks says it stopped. */
-export const HERDARCHY_FEED_STALE_MS = 240_000
-const HERDARCHY_PREFIX = 'herdarchy-'
-const STOPPED_KEY = 'inbox/feed-stopped'
-/** Whether a feed is one Herdarchy writes, such as `herdarchy-mail`: its open lines are asks only the feed removes. */
-const isHerdarchy = (source: string) => source.startsWith(HERDARCHY_PREFIX)
-/** The ask that says a Herdarchy feed stopped, as "Herdarchy mail is not running" for `herdarchy-mail`. */
-export const stoppedAsk = (source: string) => `Herdarchy ${source.slice(HERDARCHY_PREFIX.length)} is not running`
+
+function truncateUtf16(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text
+  let cut = maxUnits
+  const code = text.charCodeAt(cut - 1)
+  if (code >= 0xd800 && code <= 0xdbff) cut -= 1
+  return text.slice(0, cut)
+}
 
 export function parseFeed(text: string): Feed | null {
+  return parseFeedDetail(text).feed
+}
+
+export function parseFeedDetail(text: string): ParsedFeed {
+  let raw: unknown
   try {
-    const feed: unknown = JSON.parse(text)
-    if (!feed || typeof feed !== 'object') return null
-    const f = feed as Record<string, unknown>
-    if (
-      f.version !== 1 ||
-      !validSource(f.source) ||
-      !validTime(f.writtenAt) ||
-      !Array.isArray(f.entries) ||
-      (f.warnings !== undefined && !Array.isArray(f.warnings))
-    )
-      return null
-    if (f.projected === true)
-      return f.source === 'meta-open-items'
-        ? { version: 1, source: f.source, writtenAt: f.writtenAt, entries: [], projected: true }
-        : null
-    if (f.entries.length > 40) return null
-    const keys = new Set<string>()
-    const entries: FeedEntry[] = []
-    for (const value of f.entries) {
-      if (!value || typeof value !== 'object') return null
-      const e = value as Record<string, unknown>
-      if (
-        typeof e.key !== 'string' ||
-        e.key.length === 0 ||
-        e.key.length > 100 ||
-        keys.has(e.key) ||
-        !['queued', 'working', 'idle', 'blocked', 'done'].includes(e.state as string) ||
-        typeof e.title !== 'string' ||
-        e.title.length === 0 ||
-        typeof e.detail !== 'string' ||
-        !validTime(e.at) ||
-        (e.kind !== undefined && !['work', 'task'].includes(e.kind as string)) ||
-        (e.owner !== undefined && !validOwner(e.owner)) ||
-        (e.signalKey !== undefined &&
-          (typeof e.signalKey !== 'string' || e.signalKey.length === 0 || e.signalKey.length > 100))
-      )
-        return null
-      if (f.source === 'meta-open-items' && (e.kind === undefined || e.owner === undefined)) return null
-      keys.add(e.key)
-      entries.push({ ...e, title: e.title.slice(0, 120), detail: e.detail.slice(0, 600) } as FeedEntry)
-    }
-
-    const warningKeys = new Set<string>()
-    const warnings: FeedWarning[] = []
-    for (const value of (f.warnings as unknown[] | undefined) ?? []) {
-      if (!value || typeof value !== 'object') return null
-      const w = value as Record<string, unknown>
-      if (
-        typeof w.key !== 'string' ||
-        w.key.length === 0 ||
-        w.key.length > 100 ||
-        warningKeys.has(w.key) ||
-        typeof w.title !== 'string' ||
-        w.title.length === 0 ||
-        typeof w.detail !== 'string' ||
-        !validTime(w.at)
-      )
-        return null
-      warningKeys.add(w.key)
-      warnings.push({ key: w.key, title: w.title.slice(0, 120), detail: w.detail.slice(0, 600), at: w.at })
-    }
-    if (warnings.length > 40) return null
-
-    return { version: 1, source: f.source, writtenAt: f.writtenAt, entries, warnings }
+    raw = JSON.parse(text)
   } catch {
-    return null
+    return { feed: null, error: 'invalid JSON' }
   }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { feed: null, error: 'not a JSON object' }
+  const f = raw as Record<string, unknown>
+  if (f.version !== 1) return { feed: null, error: 'unsupported feed version' }
+  if (!validSource(f.source)) return { feed: null, error: 'missing or invalid source' }
+  if (!validTime(f.writtenAt)) return { feed: null, error: 'invalid writtenAt timestamp' }
+  if (!Array.isArray(f.entries)) return { feed: null, error: 'entries must be an array' }
+  if (f.warnings !== undefined && !Array.isArray(f.warnings)) return { feed: null, error: 'warnings must be an array' }
+  if (f.displayName !== undefined && (!validSource(f.displayName) || f.displayName.length > 80))
+    return { feed: null, error: 'invalid displayName' }
+  if (f.target !== undefined && f.target !== 'progress' && f.target !== 'asks')
+    return { feed: null, error: 'invalid target' }
+  if (f.noExpiry !== undefined && typeof f.noExpiry !== 'boolean') return { feed: null, error: 'invalid noExpiry' }
+  if (f.staleAfterMs !== undefined && (!validTime(f.staleAfterMs) || f.staleAfterMs <= 0))
+    return { feed: null, error: 'invalid staleAfterMs' }
+
+  if (f.projected === true)
+    return f.source === 'meta-open-items'
+      ? { feed: { version: 1, source: f.source, writtenAt: f.writtenAt, entries: [], projected: true } }
+      : { feed: null, error: 'unsupported projected feed' }
+
+  const target = f.target as Feed['target']
+  if (target !== 'asks' && f.entries.length > 40) return { feed: null, error: 'too many entries' }
+
+  const keys = new Set<string>()
+  const entries: FeedEntry[] = []
+  for (const value of f.entries) {
+    if (!value || typeof value !== 'object') return { feed: null, error: 'invalid entry' }
+    const e = value as Record<string, unknown>
+    if (typeof e.key !== 'string' || e.key.length === 0 || e.key.length > 100)
+      return { feed: null, error: 'invalid entry key' }
+    if (keys.has(e.key)) return { feed: null, error: 'duplicate entry key' }
+    if (
+      !['queued', 'working', 'idle', 'blocked', 'done'].includes(e.state as string) ||
+      typeof e.title !== 'string' ||
+      e.title.length === 0 ||
+      typeof e.detail !== 'string' ||
+      !validTime(e.at) ||
+      (e.kind !== undefined && !['work', 'task'].includes(e.kind as string)) ||
+      (e.owner !== undefined && !validOwner(e.owner)) ||
+      (e.signalKey !== undefined &&
+        (typeof e.signalKey !== 'string' || e.signalKey.length === 0 || e.signalKey.length > 100))
+    )
+      return { feed: null, error: 'invalid entry' }
+    if (f.source === 'meta-open-items' && (e.kind === undefined || e.owner === undefined))
+      return { feed: null, error: 'invalid entry' }
+    keys.add(e.key)
+    entries.push({
+      ...e,
+      title: truncateUtf16(e.title, 120),
+      detail: truncateUtf16(e.detail, 600),
+    } as FeedEntry)
+  }
+
+  const warningKeys = new Set<string>()
+  const warnings: FeedWarning[] = []
+  for (const value of (f.warnings as unknown[] | undefined) ?? []) {
+    if (!value || typeof value !== 'object') return { feed: null, error: 'invalid warning' }
+    const w = value as Record<string, unknown>
+    if (typeof w.key !== 'string' || w.key.length === 0 || w.key.length > 100)
+      return { feed: null, error: 'invalid warning key' }
+    if (warningKeys.has(w.key)) return { feed: null, error: 'duplicate warning key' }
+    if (typeof w.title !== 'string' || w.title.length === 0 || typeof w.detail !== 'string' || !validTime(w.at))
+      return { feed: null, error: 'invalid warning' }
+    warningKeys.add(w.key)
+    warnings.push({
+      key: w.key,
+      title: truncateUtf16(w.title, 120),
+      detail: truncateUtf16(w.detail, 600),
+      at: w.at,
+    })
+  }
+  if (warnings.length > 40) return { feed: null, error: 'too many warnings' }
+
+  const parsed: Feed = {
+    version: 1,
+    source: f.source,
+    ...(f.displayName !== undefined ? { displayName: f.displayName as string } : {}),
+    ...(target !== undefined ? { target } : {}),
+    ...(f.noExpiry !== undefined ? { noExpiry: f.noExpiry as boolean } : {}),
+    ...(f.staleAfterMs !== undefined ? { staleAfterMs: f.staleAfterMs as number } : {}),
+    writtenAt: f.writtenAt,
+    entries,
+    warnings,
+  }
+  return { feed: parsed }
 }
 
 const validTime = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
@@ -119,8 +158,8 @@ const patrolOwnerState = (state: FeedEntry['state']): TaskOwnerState => (state =
 
 export function applyFeed(ledger: Ledger, feed: Feed, now: number, source = ''): Ledger {
   if (feed.source === 'meta-open-items') return applyMetaOpenItems(ledger, emptyMetaFeed, now, source)
-  // `applyHerdarchyFeeds` turns these into asks; this only closes findings an older build made from them.
-  if (isHerdarchy(feed.source)) return applyFeed(ledger, emptyFeed, now, source)
+  // `applyAsksFeeds` turns these into asks; this only closes findings an older build made from them.
+  if (feed.target === 'asks') return applyFeed(ledger, emptyFeed, now, source)
   const keys = new Set(feed.entries.map(e => e.key))
   // Older versions could overwrite a hand finding's feedKey/feedSource while
   // matching by title. Treat those unmarked saved rows as hand findings.
@@ -139,7 +178,7 @@ export function applyFeed(ledger: Ledger, feed: Feed, now: number, source = ''):
     let finding = next.findings.find(f => owns(f) && f.feedKey === entry.key)
     const isClosed = next.closedFindings.some(f => owns(f) && f.feedKey === entry.key)
     const isSettled = entry.state === 'done' || entry.state === 'idle'
-    if (!finding && (isSettled || isClosed || now - entry.at >= FEED_TTL_MS)) continue
+    if (!finding && (isSettled || isClosed || (!feed.noExpiry && now - entry.at >= FEED_TTL_MS))) continue
     const owner = entry.owner ?? (feed.source === 'herdr-meta-patrol' ? patrolOwnerOf(entry.key) : null) ?? undefined
     const updated: Finding = {
       ...finding,
@@ -222,14 +261,14 @@ export function applyFeedFiles(
     if (skipped.has(normalizedPath(source!))) next = applyFeed(next, emptyMetaFeed, now, source!)
   const activeFiles = files.filter(file => !skipped.has(normalizedPath(file.path)))
   const present = new Set(activeFiles.map(f => f.path))
-  next = clearRetiredSourceManaged(next, now)
+  next = clearRetiredSourceManaged(next, now, undefined, managedAsksSources(next, activeFiles))
   const sources = new Set(
     [...next.findings, ...next.closedFindings, ...next.items].map(f => f.feedSource).filter(Boolean),
   )
   for (const source of sources)
     if (sourceUnder(source!, root) && !present.has(source!)) next = applyFeed(next, emptyFeed, now, source)
   for (const file of activeFiles) if (file.feed) next = applyFeed(next, file.feed, now, file.path)
-  next = applyHerdarchyFeeds(next, root, activeFiles, now)
+  next = applyAsksFeeds(next, root, activeFiles, now, FEED_TTL_MS)
   const validPaths = new Set(activeFiles.filter(file => file.feed).map(file => file.path))
   const carriedWarnings = (next.untrackedWork ?? []).filter(
     w => !sourceUnder(w.feedSource, root) || (present.has(w.feedSource) && !validPaths.has(w.feedSource)),
@@ -275,93 +314,15 @@ export function applyFeedFiles(
   return next
 }
 
-type SourceRow = { key: string; ask: string; detail: string; at: number }
-type HerdarchyFeed = NonNullable<Ledger['herdarchyFeeds']>[number]
-
-/**
- * Herdarchy's feeds, as asks: each open line is a task in Asks, kept past the 6-hour drop, that only its feed changes or
- * removes. Once this inbox has read a feed, a feed that is gone or older than `HERDARCHY_FEED_STALE_MS` adds one more
- * ask that says it stopped. A file the host did not reread keeps its rows and its last `writtenAt`.
- */
-function applyHerdarchyFeeds(ledger: Ledger, root: string, files: FeedFile[], now: number): Ledger {
-  const feeds = new Map((ledger.herdarchyFeeds ?? []).map(f => [f.source, f]))
-  for (const { path, feed } of files)
-    if (feed && isHerdarchy(feed.source))
-      feeds.set(feed.source, { source: feed.source, feedSource: path, writtenAt: feed.writtenAt })
-  let next = ledger
-  for (const seen of feeds.values())
-    if (sourceUnder(seen.feedSource, root))
-      next = applyHerdarchyFeed(
-        next,
-        seen,
-        files.find(f => f.path === seen.feedSource),
-        now,
-      )
-  const read = [...feeds.values()]
-
-  return JSON.stringify(read) === JSON.stringify(ledger.herdarchyFeeds ?? []) ? next : { ...next, herdarchyFeeds: read }
-}
-
-function applyHerdarchyFeed(ledger: Ledger, seen: HerdarchyFeed, file: FeedFile | undefined, now: number): Ledger {
-  const isOwn = (i: Item) => i.sourceManaged === true && i.feedSource === seen.feedSource
-  const feed = file?.feed?.source === seen.source ? file.feed : null
-  const rows: SourceRow[] = feed
-    ? feed.entries
-        .filter(e => e.state !== 'done' && e.state !== 'idle' && e.key !== STOPPED_KEY)
-        .map(e => ({ key: e.key, ask: e.title, detail: e.detail, at: e.at }))
-    : file
-      ? ledger.items
-          .filter(i => isOwn(i) && i.feedKey !== STOPPED_KEY)
-          .map(i => ({ key: i.feedKey ?? '', ask: i.ask, detail: i.detail ?? '', at: i.at ?? 0 }))
-      : []
-  if (!file || now - seen.writtenAt > HERDARCHY_FEED_STALE_MS)
-    rows.push({
-      key: STOPPED_KEY,
-      ask: stoppedAsk(seen.source),
-      detail: file
-        ? 'Its feed has not changed for over 4 minutes, so what it reports will not show here.'
-        : 'Its feed file is gone, so what it reports will not show here.',
-      at: seen.writtenAt,
-    })
-  const keys = new Set(rows.map(r => r.key))
-  let next = ledger.items.some(i => isOwn(i) && !keys.has(i.feedKey ?? ''))
-    ? { ...ledger, items: ledger.items.filter(i => !isOwn(i) || keys.has(i.feedKey ?? '')) }
-    : ledger
-  for (const row of rows) {
-    const found = next.items.find(i => isOwn(i) && i.feedKey === row.key)
-    // A writer may stamp every row with its pass time; the row keeps the time it first showed.
-    const at = Math.min(found?.at ?? row.at, row.at)
-    if (found && found.ask === row.ask && found.detail === row.detail && found.at === at) continue
-    const item: Item = {
-      ...found,
-      id: found?.id ?? `i${next.nextId}`,
-      kind: 'task',
-      label: null,
-      ask: row.ask,
-      detail: row.detail,
-      options: [],
-      rec: null,
-      helps: [],
-      turn: 0,
-      at,
-      from: 'record',
-      sourceManaged: true,
-      feedKey: row.key,
-      feedSource: seen.feedSource,
-    }
-    next = found
-      ? { ...next, items: next.items.map(i => (i.id === found.id ? item : i)) }
-      : { ...next, items: [...next.items, item], nextId: next.nextId + 1 }
-  }
-
-  return next
-}
-
-function clearRetiredSourceManaged(ledger: Ledger, now: number, source?: string): Ledger {
-  const herdarchy = new Set((ledger.herdarchyFeeds ?? []).map(f => f.feedSource))
+function clearRetiredSourceManaged(
+  ledger: Ledger,
+  now: number,
+  source?: string,
+  keptSources: Set<string> = new Set((ledger.watchedFeeds ?? []).map(f => f.feedSource)),
+): Ledger {
   const matches = (entry: { sourceManaged?: true; feedSource?: string }) =>
     entry.sourceManaged === true &&
-    !herdarchy.has(entry.feedSource ?? '') &&
+    !keptSources.has(entry.feedSource ?? '') &&
     (source === undefined || entry.feedSource === source)
   let next = ledger.items.some(matches) ? { ...ledger, items: ledger.items.filter(i => !matches(i)) } : ledger
   for (const finding of next.findings)

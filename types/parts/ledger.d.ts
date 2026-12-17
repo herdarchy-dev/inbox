@@ -119,6 +119,15 @@ export type PrOrder = {
 /** A decision or task the reply model found but the agent has not recorded yet. */
 export type UnrecordedDecision = { kind: Item['kind']; ask: string; quote: string }
 
+export type WatchedFeed = {
+  source: string
+  displayName: string
+  feedSource: string
+  writtenAt: number
+  staleAfterMs?: number
+  noExpiry?: boolean
+}
+
 export type Ledger = {
   /** The session's Status page; null until the Status call writes one. Saved as `overview`, the tab's earlier name. */
   overview: SessionStatus | null
@@ -134,10 +143,10 @@ export type Ledger = {
   /** Live owner and machine snapshots from `herdr-meta-patrol` feed files, including idle and done roots. */
   patrolOwners?: PatrolOwnerSnapshot[]
   /**
-   * Each Herdarchy feed this inbox has read (a `source` that starts with `herdarchy-`), its file and its last
-   * `writtenAt`. A feed is listed once first read; a listed feed that is gone or stale adds an ask that says it stopped.
+   * Each asks-targeted feed this inbox has read (`target: 'asks'`), its file, last `writtenAt` and writer-declared
+   * options. Once read, a feed with `staleAfterMs` that is gone or stale adds an ask that says it stopped.
    */
-  herdarchyFeeds?: { source: string; feedSource: string; writtenAt: number }[]
+  watchedFeeds?: WatchedFeed[]
   /** PRs this session created or linked, as "owner/repo#123", until the person dismisses one. The PRs tab leaves out those `isLeftOut` names. */
   prs: string[]
   /** The order the agent set for the PRs tab with `order_prs`, or null for the tab's own order. The tab also shows the PRs it ranks, which are not in `prs` unless the session linked them. */
