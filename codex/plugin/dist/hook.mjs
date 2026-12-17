@@ -5445,7 +5445,7 @@ function applyHerdarchyFeeds(ledger, root, files, now) {
 function applyHerdarchyFeed(ledger, seen, file, now) {
   const isOwn = (i) => i.sourceManaged === true && i.feedSource === seen.feedSource;
   const feed = file?.feed?.source === seen.source ? file.feed : null;
-  const rows = feed ? feed.entries.filter((e) => e.state !== "done" && e.state !== "idle" && e.key !== STOPPED_KEY).map((e) => ({ key: e.key, ask: e.title, detail: detailOf(e), at: e.at })) : file ? ledger.items.filter((i) => isOwn(i) && i.feedKey !== STOPPED_KEY).map((i) => ({ key: i.feedKey ?? "", ask: i.ask, detail: i.detail ?? "", at: i.at ?? 0 })) : [];
+  const rows = feed ? feed.entries.filter((e) => e.state !== "done" && e.state !== "idle" && e.key !== STOPPED_KEY).map((e) => ({ key: e.key, ask: e.title, detail: e.detail, at: e.at })) : file ? ledger.items.filter((i) => isOwn(i) && i.feedKey !== STOPPED_KEY).map((i) => ({ key: i.feedKey ?? "", ask: i.ask, detail: i.detail ?? "", at: i.at ?? 0 })) : [];
   if (!file || now - seen.writtenAt > HERDARCHY_FEED_STALE_MS)
     rows.push({
       key: STOPPED_KEY,
@@ -5457,7 +5457,8 @@ function applyHerdarchyFeed(ledger, seen, file, now) {
   let next = ledger.items.some((i) => isOwn(i) && !keys.has(i.feedKey ?? "")) ? { ...ledger, items: ledger.items.filter((i) => !isOwn(i) || keys.has(i.feedKey ?? "")) } : ledger;
   for (const row of rows) {
     const found = next.items.find((i) => isOwn(i) && i.feedKey === row.key);
-    if (found && found.ask === row.ask && found.detail === row.detail && found.at === row.at) continue;
+    const at = Math.min(found?.at ?? row.at, row.at);
+    if (found && found.ask === row.ask && found.detail === row.detail && found.at === at) continue;
     const item = {
       ...found,
       id: found?.id ?? `i${next.nextId}`,
@@ -5469,7 +5470,7 @@ function applyHerdarchyFeed(ledger, seen, file, now) {
       rec: null,
       helps: [],
       turn: 0,
-      at: row.at,
+      at,
       from: "record",
       sourceManaged: true,
       feedKey: row.key,

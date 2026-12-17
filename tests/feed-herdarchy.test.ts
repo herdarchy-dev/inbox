@@ -65,7 +65,7 @@ for (const source of ['herdarchy-mail', 'herdarchy-patrol'])
 
       expect(ledger.findings).toEqual([])
       expect(ledger.items).toMatchObject([
-        { kind: 'task', ask: old.title, detail: `Blocked: ${old.detail}`, sourceManaged: true, feedKey: old.key },
+        { kind: 'task', ask: old.title, detail: old.detail, sourceManaged: true, feedKey: old.key },
         { kind: 'task', ask: working.title, detail: working.detail, sourceManaged: true, feedKey: working.key },
       ])
       expect(asks(ledger)).toEqual([old.title, working.title])
@@ -81,6 +81,15 @@ for (const source of ['herdarchy-mail', 'herdarchy-patrol'])
       const answered = applyFeedFiles(same, ROOT, [file(later, working)], later)
       expect(answered.items.map(i => i.feedKey)).toEqual([working.key])
       expect(viewOf(answered).needsYou.count).toBe(1)
+    })
+
+    test('keeps the time a row first showed when a later pass stamps it with the pass time', () => {
+      const first = applyFeedFiles(EMPTY, ROOT, [file(NOW, entry({ at: NOW }))], NOW)
+      const later = NOW + 120_000
+      const next = applyFeedFiles(first, ROOT, [file(later, entry({ at: later }))], later)
+
+      expect(next.items).toBe(first.items)
+      expect(next.items).toMatchObject([{ feedKey: entry().key, at: NOW }])
     })
 
     test('closes the findings an older build made from the feed', () => {
@@ -159,6 +168,31 @@ for (const source of ['herdarchy-mail', 'herdarchy-patrol'])
 test('names each stopped Herdarchy feed in plain words', () => {
   expect(stoppedAsk('herdarchy-mail')).toBe('Herdarchy mail is not running')
   expect(stoppedAsk('herdarchy-patrol')).toBe('Herdarchy patrol is not running')
+})
+
+test('shows a mail feed as the sweep writes it: its sweep row, findings and count row, each detail as written', () => {
+  const path = `${ROOT}/herdarchy-mail.json`
+  const sweep = entry({
+    key: 'mail/sweep/failed',
+    title: 'The mail sweep failed',
+    detail: 'At 13:40 the agent list failed.',
+  })
+  const more = entry({
+    key: 'mail/more',
+    title: '3 more mail findings are not shown',
+    detail: 'Inbox takes at most 40 rows.',
+  })
+  const pass = (at: number) => ({
+    path,
+    feed: feedOf('herdarchy-mail', at, ...[sweep, entry(), more].map(e => ({ ...e, at }))),
+  })
+  const ledger = applyFeedFiles(EMPTY, ROOT, [pass(NOW)], NOW)
+
+  expect(ledger.items.map(i => [i.ask, i.detail, i.at])).toEqual(
+    [sweep, entry(), more].map(e => [e.title, e.detail, NOW]),
+  )
+  expect(viewOf(ledger).needsYou.count).toBe(3)
+  expect(applyFeedFiles(ledger, ROOT, [pass(NOW + 120_000)], NOW + 120_000).items).toBe(ledger.items)
 })
 
 test('keeps both Herdarchy feeds apart: each has its own rows and its own stopped row', () => {

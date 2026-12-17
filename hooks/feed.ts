@@ -308,7 +308,7 @@ function applyHerdarchyFeed(ledger: Ledger, seen: HerdarchyFeed, file: FeedFile 
   const rows: SourceRow[] = feed
     ? feed.entries
         .filter(e => e.state !== 'done' && e.state !== 'idle' && e.key !== STOPPED_KEY)
-        .map(e => ({ key: e.key, ask: e.title, detail: detailOf(e), at: e.at }))
+        .map(e => ({ key: e.key, ask: e.title, detail: e.detail, at: e.at }))
     : file
       ? ledger.items
           .filter(i => isOwn(i) && i.feedKey !== STOPPED_KEY)
@@ -329,7 +329,9 @@ function applyHerdarchyFeed(ledger: Ledger, seen: HerdarchyFeed, file: FeedFile 
     : ledger
   for (const row of rows) {
     const found = next.items.find(i => isOwn(i) && i.feedKey === row.key)
-    if (found && found.ask === row.ask && found.detail === row.detail && found.at === row.at) continue
+    // A writer may stamp every row with its pass time; the row keeps the time it first showed.
+    const at = Math.min(found?.at ?? row.at, row.at)
+    if (found && found.ask === row.ask && found.detail === row.detail && found.at === at) continue
     const item: Item = {
       ...found,
       id: found?.id ?? `i${next.nextId}`,
@@ -341,7 +343,7 @@ function applyHerdarchyFeed(ledger: Ledger, seen: HerdarchyFeed, file: FeedFile 
       rec: null,
       helps: [],
       turn: 0,
-      at: row.at,
+      at,
       from: 'record',
       sourceManaged: true,
       feedKey: row.key,
