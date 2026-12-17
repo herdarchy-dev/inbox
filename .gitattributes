@@ -2,3 +2,11 @@
 hooks/compare-page.html linguist-generated=true
 # Built by scripts/build-types.mjs from types/parts/
 types/index.d.ts linguist-generated=true
+# Built by npm --prefix codex run build from codex/src and hooks/
+codex/plugin/dist/hook.mjs linguist-generated=true
+# Built by npm --prefix codex run build from codex/src and hooks/
+codex/plugin/dist/server.mjs linguist-generated=true
+# Built by npm --prefix codex run build from codex/src and hooks/
+codex/plugin/dist/server-handler.mjs linguist-generated=true
+# Built by npm --prefix codex run build from codex/src and hooks/
+codex/plugin/dist/update.mjs linguist-generated=true

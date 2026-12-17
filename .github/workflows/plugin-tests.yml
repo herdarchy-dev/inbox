@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --prefix codex
+      - name: Check generated Codex bundles
+        run: npm --prefix codex run --silent check
       - run: npm install --global @anthropic-ai/claude-code@2.1.321
       - run: claude plugin test .
       - name: Install tmux
