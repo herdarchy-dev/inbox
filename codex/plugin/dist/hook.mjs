@@ -5255,45 +5255,271 @@ function rolloutReads(path, tail) {
   };
 }
 
+// ../hooks/feed-asks.ts
+var MAX_ASKS_FEED_ROWS = 40;
+var STOPPED_KEY = "inbox/feed-stopped";
+var REJECTED_KEY = "inbox/feed-rejected";
+var MORE_KEY = "inbox/feed-more";
+var RESERVED_KEYS = /* @__PURE__ */ new Set([STOPPED_KEY, REJECTED_KEY, MORE_KEY]);
+var stoppedAsk = (displayName) => `${displayName} is not running`;
+var rejectedAsk = (displayName, reason) => `${displayName} feed rejected: ${reason}`;
+function basenameOf(path) {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const cut = normalized.lastIndexOf("/");
+  return cut >= 0 ? normalized.slice(cut + 1) : normalized;
+}
+function fileDisplayName(path) {
+  const base = basenameOf(path);
+  return base.endsWith(".json") && base.length > 5 ? base.slice(0, -5) : base || path;
+}
+function formatStaleDuration(ms) {
+  if (ms >= 36e5 && ms % 36e5 === 0) {
+    const hours = ms / 36e5;
+    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  if (ms >= 6e4 && ms % 6e4 === 0) {
+    const minutes = ms / 6e4;
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  }
+  const seconds = Math.max(1, Math.ceil(ms / 1e3));
+  return `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+}
+var sourceUnder = (source, root) => {
+  const base = root.replace(/[\\/]+$/, "");
+  return source === base || source.startsWith(`${base}/`) || source.startsWith(`${base}\\`);
+};
+function managedAsksSources(ledger, files) {
+  const kept = new Set((ledger.watchedFeeds ?? []).map((f) => f.feedSource));
+  for (const file of files) if (file.feed?.target === "asks" || file.feed === null) kept.add(file.path);
+  const present = new Set(files.map((f) => f.path));
+  for (const item of ledger.items)
+    if (item.sourceManaged === true && item.feedKey === REJECTED_KEY && item.feedSource && present.has(item.feedSource))
+      kept.add(item.feedSource);
+  return kept;
+}
+function applyAsksFeeds(ledger, root, files, now, feedTtlMs) {
+  const feeds = new Map((ledger.watchedFeeds ?? []).map((f) => [f.feedSource, f]));
+  for (const { path, feed } of files)
+    if (feed?.target === "asks")
+      feeds.set(path, {
+        source: feed.source,
+        displayName: feed.displayName ?? feed.source,
+        feedSource: path,
+        writtenAt: feed.writtenAt,
+        ...feed.staleAfterMs !== void 0 ? { staleAfterMs: feed.staleAfterMs } : {},
+        ...feed.noExpiry ? { noExpiry: true } : {}
+      });
+    else if (feed) feeds.delete(path);
+  let next = ledger;
+  for (const seen of [...feeds.values()])
+    if (sourceUnder(seen.feedSource, root)) {
+      const file = files.find((f) => f.path === seen.feedSource);
+      next = applyAsksFeed(next, seen, file, now, feedTtlMs);
+      if (!file && seen.staleAfterMs === void 0) feeds.delete(seen.feedSource);
+    }
+  next = applyUnwatchedRejections(next, root, files, feeds, now);
+  const read = [...feeds.values()];
+  return JSON.stringify(read) === JSON.stringify(ledger.watchedFeeds ?? []) ? next : { ...next, watchedFeeds: read };
+}
+function applyAsksFeed(ledger, seen, file, now, feedTtlMs) {
+  const isOwn = (i) => i.sourceManaged === true && i.feedSource === seen.feedSource;
+  const feed = file?.feed?.target === "asks" ? file.feed : null;
+  const rows = [];
+  if (feed) {
+    const open2 = feed.entries.filter(
+      (e) => e.state !== "done" && e.state !== "idle" && !RESERVED_KEYS.has(e.key) && (seen.noExpiry || now - e.at < feedTtlMs)
+    );
+    const shown = open2.length > MAX_ASKS_FEED_ROWS ? open2.slice(0, MAX_ASKS_FEED_ROWS - 1) : open2;
+    for (const e of shown) rows.push({ key: e.key, ask: e.title, detail: e.detail, at: e.at });
+    if (open2.length > MAX_ASKS_FEED_ROWS) {
+      const hidden = open2.slice(MAX_ASKS_FEED_ROWS - 1);
+      rows.push({
+        key: MORE_KEY,
+        ask: `${hidden.length} more from ${seen.displayName}`,
+        detail: `Showing the first ${MAX_ASKS_FEED_ROWS - 1} of ${open2.length} open rows.`,
+        at: Math.min(...hidden.map((e) => e.at))
+      });
+    }
+  } else if (file && (file.feed === void 0 || file.feed === null)) {
+    for (const i of ledger.items) {
+      if (!isOwn(i) || i.feedKey === STOPPED_KEY || i.feedKey === REJECTED_KEY) continue;
+      if (!seen.noExpiry && now - (i.at ?? 0) >= feedTtlMs) continue;
+      rows.push({ key: i.feedKey ?? "", ask: i.ask, detail: i.detail ?? "", at: i.at ?? 0 });
+    }
+  }
+  if (file?.feed === null) {
+    const reason = file.error ?? "invalid feed file";
+    rows.push({
+      key: REJECTED_KEY,
+      ask: rejectedAsk(seen.displayName, reason),
+      detail: `Inbox ignored ${basenameOf(seen.feedSource)} because it was not valid (${reason}).`,
+      at: now
+    });
+  } else if (file && file.feed === void 0) {
+    const priorRejected = ledger.items.find((i) => isOwn(i) && i.feedKey === REJECTED_KEY);
+    if (priorRejected)
+      rows.push({
+        key: REJECTED_KEY,
+        ask: priorRejected.ask,
+        detail: priorRejected.detail ?? "",
+        at: priorRejected.at ?? now
+      });
+  }
+  if (seen.staleAfterMs !== void 0 && (!file || now - seen.writtenAt > seen.staleAfterMs))
+    rows.push({
+      key: STOPPED_KEY,
+      ask: stoppedAsk(seen.displayName),
+      detail: file ? `Its feed has not changed for over ${formatStaleDuration(seen.staleAfterMs)}, so what it reports will not show here.` : "Its feed file is gone, so what it reports will not show here.",
+      at: seen.writtenAt
+    });
+  return reconcileRows(ledger, seen.feedSource, rows);
+}
+function applyUnwatchedRejections(ledger, root, files, watched, now) {
+  let next = ledger;
+  const present = new Set(files.map((f) => f.path));
+  for (const file of files) {
+    if (watched.has(file.path)) continue;
+    if (file.feed === null) {
+      const reason = file.error ?? "invalid feed file";
+      const name = fileDisplayName(file.path);
+      next = reconcileRows(next, file.path, [
+        {
+          key: REJECTED_KEY,
+          ask: rejectedAsk(name, reason),
+          detail: `Inbox ignored ${basenameOf(file.path)} because it was not valid (${reason}).`,
+          at: now
+        }
+      ]);
+    } else if (file.feed) {
+      next = reconcileRows(next, file.path, []);
+    }
+  }
+  const staleRejected = next.items.some(
+    (i) => i.sourceManaged === true && i.feedKey === REJECTED_KEY && i.feedSource && sourceUnder(i.feedSource, root) && !watched.has(i.feedSource) && !present.has(i.feedSource)
+  );
+  if (!staleRejected) return next;
+  return {
+    ...next,
+    items: next.items.filter(
+      (i) => !(i.sourceManaged === true && i.feedKey === REJECTED_KEY && i.feedSource && sourceUnder(i.feedSource, root) && !watched.has(i.feedSource) && !present.has(i.feedSource))
+    )
+  };
+}
+function reconcileRows(ledger, feedSource, rows) {
+  const isOwn = (i) => i.sourceManaged === true && i.feedSource === feedSource;
+  const keys = new Set(rows.map((r) => r.key));
+  let next = ledger.items.some((i) => isOwn(i) && !keys.has(i.feedKey ?? "")) ? { ...ledger, items: ledger.items.filter((i) => !isOwn(i) || keys.has(i.feedKey ?? "")) } : ledger;
+  for (const row of rows) {
+    const found = next.items.find((i) => isOwn(i) && i.feedKey === row.key);
+    const at = Math.min(found?.at ?? row.at, row.at);
+    if (found && found.ask === row.ask && found.detail === row.detail && found.at === at) continue;
+    const item = {
+      ...found,
+      id: found?.id ?? `i${next.nextId}`,
+      kind: "task",
+      label: null,
+      ask: row.ask,
+      detail: row.detail,
+      options: [],
+      rec: null,
+      helps: [],
+      turn: 0,
+      at,
+      from: "record",
+      sourceManaged: true,
+      feedKey: row.key,
+      feedSource
+    };
+    next = found ? { ...next, items: next.items.map((i) => i.id === found.id ? item : i) } : { ...next, items: [...next.items, item], nextId: next.nextId + 1 };
+  }
+  return next;
+}
+
 // ../hooks/feed.ts
 var FEED_TTL_MS = 6 * 60 * 60 * 1e3;
 var MAX_FEED_FILE_BYTES = 256 * 1024;
-function parseFeed(text2) {
+function truncateUtf16(text2, maxUnits) {
+  if (text2.length <= maxUnits) return text2;
+  let cut = maxUnits;
+  const code = text2.charCodeAt(cut - 1);
+  if (code >= 55296 && code <= 56319) cut -= 1;
+  return text2.slice(0, cut);
+}
+function parseFeedDetail(text2) {
+  let raw;
   try {
-    const feed = JSON.parse(text2);
-    if (!feed || typeof feed !== "object") return null;
-    const f = feed;
-    if (f.version !== 1 || !validSource(f.source) || !validTime(f.writtenAt) || !Array.isArray(f.entries) || f.warnings !== void 0 && !Array.isArray(f.warnings))
-      return null;
-    if (f.projected === true)
-      return f.source === "meta-open-items" ? { version: 1, source: f.source, writtenAt: f.writtenAt, entries: [], projected: true } : null;
-    if (f.entries.length > 40) return null;
-    const keys = /* @__PURE__ */ new Set();
-    const entries = [];
-    for (const value of f.entries) {
-      if (!value || typeof value !== "object") return null;
-      const e = value;
-      if (typeof e.key !== "string" || e.key.length === 0 || e.key.length > 100 || keys.has(e.key) || !["queued", "working", "idle", "blocked", "done"].includes(e.state) || typeof e.title !== "string" || e.title.length === 0 || typeof e.detail !== "string" || !validTime(e.at) || e.kind !== void 0 && !["work", "task"].includes(e.kind) || e.owner !== void 0 && !validOwner(e.owner) || e.signalKey !== void 0 && (typeof e.signalKey !== "string" || e.signalKey.length === 0 || e.signalKey.length > 100))
-        return null;
-      if (f.source === "meta-open-items" && (e.kind === void 0 || e.owner === void 0)) return null;
-      keys.add(e.key);
-      entries.push({ ...e, title: e.title.slice(0, 120), detail: e.detail.slice(0, 600) });
-    }
-    const warningKeys = /* @__PURE__ */ new Set();
-    const warnings = [];
-    for (const value of f.warnings ?? []) {
-      if (!value || typeof value !== "object") return null;
-      const w = value;
-      if (typeof w.key !== "string" || w.key.length === 0 || w.key.length > 100 || warningKeys.has(w.key) || typeof w.title !== "string" || w.title.length === 0 || typeof w.detail !== "string" || !validTime(w.at))
-        return null;
-      warningKeys.add(w.key);
-      warnings.push({ key: w.key, title: w.title.slice(0, 120), detail: w.detail.slice(0, 600), at: w.at });
-    }
-    if (warnings.length > 40) return null;
-    return { version: 1, source: f.source, writtenAt: f.writtenAt, entries, warnings };
+    raw = JSON.parse(text2);
   } catch {
-    return null;
+    return { feed: null, error: "invalid JSON" };
   }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { feed: null, error: "not a JSON object" };
+  const f = raw;
+  if (f.version !== 1) return { feed: null, error: "unsupported feed version" };
+  if (!validSource(f.source)) return { feed: null, error: "missing or invalid source" };
+  if (!validTime(f.writtenAt)) return { feed: null, error: "invalid writtenAt timestamp" };
+  if (!Array.isArray(f.entries)) return { feed: null, error: "entries must be an array" };
+  if (f.warnings !== void 0 && !Array.isArray(f.warnings)) return { feed: null, error: "warnings must be an array" };
+  if (f.displayName !== void 0 && (!validSource(f.displayName) || f.displayName.length > 80))
+    return { feed: null, error: "invalid displayName" };
+  if (f.target !== void 0 && f.target !== "progress" && f.target !== "asks")
+    return { feed: null, error: "invalid target" };
+  if (f.noExpiry !== void 0 && typeof f.noExpiry !== "boolean") return { feed: null, error: "invalid noExpiry" };
+  if (f.staleAfterMs !== void 0 && (!validTime(f.staleAfterMs) || f.staleAfterMs <= 0))
+    return { feed: null, error: "invalid staleAfterMs" };
+  if (f.projected === true)
+    return f.source === "meta-open-items" ? { feed: { version: 1, source: f.source, writtenAt: f.writtenAt, entries: [], projected: true } } : { feed: null, error: "unsupported projected feed" };
+  const target = f.target;
+  if (target !== "asks" && f.entries.length > 40) return { feed: null, error: "too many entries" };
+  const keys = /* @__PURE__ */ new Set();
+  const entries = [];
+  for (const value of f.entries) {
+    if (!value || typeof value !== "object") return { feed: null, error: "invalid entry" };
+    const e = value;
+    if (typeof e.key !== "string" || e.key.length === 0 || e.key.length > 100)
+      return { feed: null, error: "invalid entry key" };
+    if (keys.has(e.key)) return { feed: null, error: "duplicate entry key" };
+    if (!["queued", "working", "idle", "blocked", "done"].includes(e.state) || typeof e.title !== "string" || e.title.length === 0 || typeof e.detail !== "string" || !validTime(e.at) || e.kind !== void 0 && !["work", "task"].includes(e.kind) || e.owner !== void 0 && !validOwner(e.owner) || e.signalKey !== void 0 && (typeof e.signalKey !== "string" || e.signalKey.length === 0 || e.signalKey.length > 100))
+      return { feed: null, error: "invalid entry" };
+    if (f.source === "meta-open-items" && (e.kind === void 0 || e.owner === void 0))
+      return { feed: null, error: "invalid entry" };
+    keys.add(e.key);
+    entries.push({
+      ...e,
+      title: truncateUtf16(e.title, 120),
+      detail: truncateUtf16(e.detail, 600)
+    });
+  }
+  const warningKeys = /* @__PURE__ */ new Set();
+  const warnings = [];
+  for (const value of f.warnings ?? []) {
+    if (!value || typeof value !== "object") return { feed: null, error: "invalid warning" };
+    const w = value;
+    if (typeof w.key !== "string" || w.key.length === 0 || w.key.length > 100)
+      return { feed: null, error: "invalid warning key" };
+    if (warningKeys.has(w.key)) return { feed: null, error: "duplicate warning key" };
+    if (typeof w.title !== "string" || w.title.length === 0 || typeof w.detail !== "string" || !validTime(w.at))
+      return { feed: null, error: "invalid warning" };
+    warningKeys.add(w.key);
+    warnings.push({
+      key: w.key,
+      title: truncateUtf16(w.title, 120),
+      detail: truncateUtf16(w.detail, 600),
+      at: w.at
+    });
+  }
+  if (warnings.length > 40) return { feed: null, error: "too many warnings" };
+  const parsed = {
+    version: 1,
+    source: f.source,
+    ...f.displayName !== void 0 ? { displayName: f.displayName } : {},
+    ...target !== void 0 ? { target } : {},
+    ...f.noExpiry !== void 0 ? { noExpiry: f.noExpiry } : {},
+    ...f.staleAfterMs !== void 0 ? { staleAfterMs: f.staleAfterMs } : {},
+    writtenAt: f.writtenAt,
+    entries,
+    warnings
+  };
+  return { feed: parsed };
 }
 var validTime = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
 var validSource = (s) => typeof s === "string" && s.length > 0;
@@ -5309,6 +5535,7 @@ var patrolOwnerOf = (key) => {
 var patrolOwnerState = (state) => state === "queued" ? "working" : state;
 function applyFeed(ledger, feed, now, source = "") {
   if (feed.source === "meta-open-items") return applyMetaOpenItems(ledger, emptyMetaFeed, now, source);
+  if (feed.target === "asks") return applyFeed(ledger, emptyFeed, now, source);
   const keys = new Set(feed.entries.map((e) => e.key));
   const owns = (f) => f.feedOwned === true && f.feedKey !== void 0 && f.feedSource === source;
   const staleClosed = ledger.closedFindings.some((f) => owns(f) && !keys.has(f.feedKey));
@@ -5377,16 +5604,17 @@ function applyFeedFiles(ledger, root, files, now, skippedPaths = []) {
     if (skipped.has(normalizedPath(source))) next = applyFeed(next, emptyMetaFeed, now, source);
   const activeFiles = files.filter((file) => !skipped.has(normalizedPath(file.path)));
   const present = new Set(activeFiles.map((f) => f.path));
-  next = clearRetiredSourceManaged(next, now);
+  next = clearRetiredSourceManaged(next, now, void 0, managedAsksSources(next, activeFiles));
   const sources = new Set(
     [...next.findings, ...next.closedFindings, ...next.items].map((f) => f.feedSource).filter(Boolean)
   );
   for (const source of sources)
-    if (sourceUnder(source, root) && !present.has(source)) next = applyFeed(next, emptyFeed, now, source);
+    if (sourceUnder2(source, root) && !present.has(source)) next = applyFeed(next, emptyFeed, now, source);
   for (const file of activeFiles) if (file.feed) next = applyFeed(next, file.feed, now, file.path);
+  next = applyAsksFeeds(next, root, activeFiles, now, FEED_TTL_MS);
   const validPaths = new Set(activeFiles.filter((file) => file.feed).map((file) => file.path));
   const carriedWarnings = (next.untrackedWork ?? []).filter(
-    (w) => !sourceUnder(w.feedSource, root) || present.has(w.feedSource) && !validPaths.has(w.feedSource)
+    (w) => !sourceUnder2(w.feedSource, root) || present.has(w.feedSource) && !validPaths.has(w.feedSource)
   );
   const currentWarnings = activeFiles.flatMap(
     (file) => file.feed ? (file.feed.warnings ?? []).map((w) => ({ ...w, feedSource: file.path })) : []
@@ -5394,7 +5622,7 @@ function applyFeedFiles(ledger, root, files, now, skippedPaths = []) {
   const untrackedWork = [...carriedWarnings, ...currentWarnings];
   if (JSON.stringify(untrackedWork) !== JSON.stringify(next.untrackedWork ?? [])) next = { ...next, untrackedWork };
   const carriedOwners = (next.patrolOwners ?? []).filter(
-    (o) => !sourceUnder(o.feedSource, root) || present.has(o.feedSource) && !validPaths.has(o.feedSource)
+    (o) => !sourceUnder2(o.feedSource, root) || present.has(o.feedSource) && !validPaths.has(o.feedSource)
   );
   const currentOwners = activeFiles.flatMap(
     (file) => file.feed?.source === "herdr-meta-patrol" ? file.feed.entries.flatMap((entry) => {
@@ -5418,8 +5646,8 @@ function applyFeedFiles(ledger, root, files, now, skippedPaths = []) {
       next = closeFinding(next, finding.id, { how: "update", outcome: "done: feed entry expired" }, now);
   return next;
 }
-function clearRetiredSourceManaged(ledger, now, source) {
-  const matches = (entry) => entry.sourceManaged === true && (source === void 0 || entry.feedSource === source);
+function clearRetiredSourceManaged(ledger, now, source, keptSources = new Set((ledger.watchedFeeds ?? []).map((f) => f.feedSource))) {
+  const matches = (entry) => entry.sourceManaged === true && !keptSources.has(entry.feedSource ?? "") && (source === void 0 || entry.feedSource === source);
   let next = ledger.items.some(matches) ? { ...ledger, items: ledger.items.filter((i) => !matches(i)) } : ledger;
   for (const finding of next.findings)
     if (matches(finding))
@@ -5431,7 +5659,7 @@ function applyMetaOpenItems(ledger, _feed, now, source) {
 }
 var emptyFeed = { version: 1, source: "", writtenAt: 0, entries: [] };
 var emptyMetaFeed = { version: 1, source: "meta-open-items", writtenAt: 0, entries: [] };
-var sourceUnder = (source, root) => {
+var sourceUnder2 = (source, root) => {
   const base = root.replace(/[\\/]+$/, "");
   return source === base || source.startsWith(`${base}/`) || source.startsWith(`${base}\\`);
 };
@@ -5456,10 +5684,7 @@ async function readFeedFiles(path, io = feedIo, skipPaths = []) {
     files,
     skippedPaths: await skippedFeedPaths(files, skipPaths, io)
   });
-  const read = async (path2, size) => ({
-    path: path2,
-    feed: size > MAX_FEED_FILE_BYTES ? null : parseFeed(await io.read(path2))
-  });
+  const read = async (path2, size) => size > MAX_FEED_FILE_BYTES ? { path: path2, feed: null, error: "file exceeds 256 KiB" } : { path: path2, ...parseFeedDetail(await io.read(path2)) };
   try {
     const info = await io.stat(root);
     if (info.isFile()) return result([await read(root, info.size)]);
@@ -5471,7 +5696,7 @@ async function readFeedFiles(path, io = feedIo, skipPaths = []) {
       try {
         files.push(await read(file, (await io.stat(file)).size));
       } catch (error) {
-        if (!missing(error)) files.push({ path: file, feed: null });
+        if (!missing(error)) files.push({ path: file, feed: null, error: "could not read file" });
       }
     }
     return result(files);

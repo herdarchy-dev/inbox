@@ -33,6 +33,7 @@ export const SHARED = [
   'ledger-close',
   'ledger-update',
   'feed',
+  'feed-asks',
   'feed-path',
   'reply-parse',
   'host-tasks',

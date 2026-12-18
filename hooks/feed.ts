@@ -1,4 +1,5 @@
 import type { Finding, Ledger, PatrolOwnerSnapshot, TaskOwnerState } from '../types'
+import { applyAsksFeeds, managedAsksSources } from './feed-asks'
 import { closeFinding } from './ledger-close'
 
 export type FeedEntry = {
@@ -12,84 +13,130 @@ export type FeedEntry = {
   signalKey?: string
 }
 type FeedWarning = { key: string; title: string; detail: string; at: number }
-export type Feed = { version: 1; source: string; writtenAt: number; entries: FeedEntry[]; warnings?: FeedWarning[] } & {
+export type Feed = {
+  version: 1
+  source: string
+  displayName?: string
+  target?: 'progress' | 'asks'
+  noExpiry?: boolean
+  staleAfterMs?: number
+  writtenAt: number
+  entries: FeedEntry[]
+  warnings?: FeedWarning[]
+} & {
   projected?: true
 }
-export type FeedFile = { path: string; feed: Feed | null | undefined }
+export type FeedFile = { path: string; feed: Feed | null | undefined; error?: string }
+type ParsedFeed = { feed: Feed; error?: undefined } | { feed: null; error: string }
 
 export const FEED_TTL_MS = 6 * 60 * 60 * 1000
 export const FEED_POLL_MS = 30_000
 export const MAX_FEED_FILE_BYTES = 256 * 1024
 
+function truncateUtf16(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text
+  let cut = maxUnits
+  const code = text.charCodeAt(cut - 1)
+  if (code >= 0xd800 && code <= 0xdbff) cut -= 1
+  return text.slice(0, cut)
+}
+
 export function parseFeed(text: string): Feed | null {
+  return parseFeedDetail(text).feed
+}
+
+export function parseFeedDetail(text: string): ParsedFeed {
+  let raw: unknown
   try {
-    const feed: unknown = JSON.parse(text)
-    if (!feed || typeof feed !== 'object') return null
-    const f = feed as Record<string, unknown>
-    if (
-      f.version !== 1 ||
-      !validSource(f.source) ||
-      !validTime(f.writtenAt) ||
-      !Array.isArray(f.entries) ||
-      (f.warnings !== undefined && !Array.isArray(f.warnings))
-    )
-      return null
-    if (f.projected === true)
-      return f.source === 'meta-open-items'
-        ? { version: 1, source: f.source, writtenAt: f.writtenAt, entries: [], projected: true }
-        : null
-    if (f.entries.length > 40) return null
-    const keys = new Set<string>()
-    const entries: FeedEntry[] = []
-    for (const value of f.entries) {
-      if (!value || typeof value !== 'object') return null
-      const e = value as Record<string, unknown>
-      if (
-        typeof e.key !== 'string' ||
-        e.key.length === 0 ||
-        e.key.length > 100 ||
-        keys.has(e.key) ||
-        !['queued', 'working', 'idle', 'blocked', 'done'].includes(e.state as string) ||
-        typeof e.title !== 'string' ||
-        e.title.length === 0 ||
-        typeof e.detail !== 'string' ||
-        !validTime(e.at) ||
-        (e.kind !== undefined && !['work', 'task'].includes(e.kind as string)) ||
-        (e.owner !== undefined && !validOwner(e.owner)) ||
-        (e.signalKey !== undefined &&
-          (typeof e.signalKey !== 'string' || e.signalKey.length === 0 || e.signalKey.length > 100))
-      )
-        return null
-      if (f.source === 'meta-open-items' && (e.kind === undefined || e.owner === undefined)) return null
-      keys.add(e.key)
-      entries.push({ ...e, title: e.title.slice(0, 120), detail: e.detail.slice(0, 600) } as FeedEntry)
-    }
-
-    const warningKeys = new Set<string>()
-    const warnings: FeedWarning[] = []
-    for (const value of (f.warnings as unknown[] | undefined) ?? []) {
-      if (!value || typeof value !== 'object') return null
-      const w = value as Record<string, unknown>
-      if (
-        typeof w.key !== 'string' ||
-        w.key.length === 0 ||
-        w.key.length > 100 ||
-        warningKeys.has(w.key) ||
-        typeof w.title !== 'string' ||
-        w.title.length === 0 ||
-        typeof w.detail !== 'string' ||
-        !validTime(w.at)
-      )
-        return null
-      warningKeys.add(w.key)
-      warnings.push({ key: w.key, title: w.title.slice(0, 120), detail: w.detail.slice(0, 600), at: w.at })
-    }
-    if (warnings.length > 40) return null
-
-    return { version: 1, source: f.source, writtenAt: f.writtenAt, entries, warnings }
+    raw = JSON.parse(text)
   } catch {
-    return null
+    return { feed: null, error: 'invalid JSON' }
   }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { feed: null, error: 'not a JSON object' }
+  const f = raw as Record<string, unknown>
+  if (f.version !== 1) return { feed: null, error: 'unsupported feed version' }
+  if (!validSource(f.source)) return { feed: null, error: 'missing or invalid source' }
+  if (!validTime(f.writtenAt)) return { feed: null, error: 'invalid writtenAt timestamp' }
+  if (!Array.isArray(f.entries)) return { feed: null, error: 'entries must be an array' }
+  if (f.warnings !== undefined && !Array.isArray(f.warnings)) return { feed: null, error: 'warnings must be an array' }
+  if (f.displayName !== undefined && (!validSource(f.displayName) || f.displayName.length > 80))
+    return { feed: null, error: 'invalid displayName' }
+  if (f.target !== undefined && f.target !== 'progress' && f.target !== 'asks')
+    return { feed: null, error: 'invalid target' }
+  if (f.noExpiry !== undefined && typeof f.noExpiry !== 'boolean') return { feed: null, error: 'invalid noExpiry' }
+  if (f.staleAfterMs !== undefined && (!validTime(f.staleAfterMs) || f.staleAfterMs <= 0))
+    return { feed: null, error: 'invalid staleAfterMs' }
+
+  if (f.projected === true)
+    return f.source === 'meta-open-items'
+      ? { feed: { version: 1, source: f.source, writtenAt: f.writtenAt, entries: [], projected: true } }
+      : { feed: null, error: 'unsupported projected feed' }
+
+  const target = f.target as Feed['target']
+  if (target !== 'asks' && f.entries.length > 40) return { feed: null, error: 'too many entries' }
+
+  const keys = new Set<string>()
+  const entries: FeedEntry[] = []
+  for (const value of f.entries) {
+    if (!value || typeof value !== 'object') return { feed: null, error: 'invalid entry' }
+    const e = value as Record<string, unknown>
+    if (typeof e.key !== 'string' || e.key.length === 0 || e.key.length > 100)
+      return { feed: null, error: 'invalid entry key' }
+    if (keys.has(e.key)) return { feed: null, error: 'duplicate entry key' }
+    if (
+      !['queued', 'working', 'idle', 'blocked', 'done'].includes(e.state as string) ||
+      typeof e.title !== 'string' ||
+      e.title.length === 0 ||
+      typeof e.detail !== 'string' ||
+      !validTime(e.at) ||
+      (e.kind !== undefined && !['work', 'task'].includes(e.kind as string)) ||
+      (e.owner !== undefined && !validOwner(e.owner)) ||
+      (e.signalKey !== undefined &&
+        (typeof e.signalKey !== 'string' || e.signalKey.length === 0 || e.signalKey.length > 100))
+    )
+      return { feed: null, error: 'invalid entry' }
+    if (f.source === 'meta-open-items' && (e.kind === undefined || e.owner === undefined))
+      return { feed: null, error: 'invalid entry' }
+    keys.add(e.key)
+    entries.push({
+      ...e,
+      title: truncateUtf16(e.title, 120),
+      detail: truncateUtf16(e.detail, 600),
+    } as FeedEntry)
+  }
+
+  const warningKeys = new Set<string>()
+  const warnings: FeedWarning[] = []
+  for (const value of (f.warnings as unknown[] | undefined) ?? []) {
+    if (!value || typeof value !== 'object') return { feed: null, error: 'invalid warning' }
+    const w = value as Record<string, unknown>
+    if (typeof w.key !== 'string' || w.key.length === 0 || w.key.length > 100)
+      return { feed: null, error: 'invalid warning key' }
+    if (warningKeys.has(w.key)) return { feed: null, error: 'duplicate warning key' }
+    if (typeof w.title !== 'string' || w.title.length === 0 || typeof w.detail !== 'string' || !validTime(w.at))
+      return { feed: null, error: 'invalid warning' }
+    warningKeys.add(w.key)
+    warnings.push({
+      key: w.key,
+      title: truncateUtf16(w.title, 120),
+      detail: truncateUtf16(w.detail, 600),
+      at: w.at,
+    })
+  }
+  if (warnings.length > 40) return { feed: null, error: 'too many warnings' }
+
+  const parsed: Feed = {
+    version: 1,
+    source: f.source,
+    ...(f.displayName !== undefined ? { displayName: f.displayName as string } : {}),
+    ...(target !== undefined ? { target } : {}),
+    ...(f.noExpiry !== undefined ? { noExpiry: f.noExpiry as boolean } : {}),
+    ...(f.staleAfterMs !== undefined ? { staleAfterMs: f.staleAfterMs as number } : {}),
+    writtenAt: f.writtenAt,
+    entries,
+    warnings,
+  }
+  return { feed: parsed }
 }
 
 const validTime = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
@@ -111,6 +158,8 @@ const patrolOwnerState = (state: FeedEntry['state']): TaskOwnerState => (state =
 
 export function applyFeed(ledger: Ledger, feed: Feed, now: number, source = ''): Ledger {
   if (feed.source === 'meta-open-items') return applyMetaOpenItems(ledger, emptyMetaFeed, now, source)
+  // `applyAsksFeeds` turns these into asks; this only closes findings an older build made from them.
+  if (feed.target === 'asks') return applyFeed(ledger, emptyFeed, now, source)
   const keys = new Set(feed.entries.map(e => e.key))
   // Older versions could overwrite a hand finding's feedKey/feedSource while
   // matching by title. Treat those unmarked saved rows as hand findings.
@@ -212,13 +261,14 @@ export function applyFeedFiles(
     if (skipped.has(normalizedPath(source!))) next = applyFeed(next, emptyMetaFeed, now, source!)
   const activeFiles = files.filter(file => !skipped.has(normalizedPath(file.path)))
   const present = new Set(activeFiles.map(f => f.path))
-  next = clearRetiredSourceManaged(next, now)
+  next = clearRetiredSourceManaged(next, now, undefined, managedAsksSources(next, activeFiles))
   const sources = new Set(
     [...next.findings, ...next.closedFindings, ...next.items].map(f => f.feedSource).filter(Boolean),
   )
   for (const source of sources)
     if (sourceUnder(source!, root) && !present.has(source!)) next = applyFeed(next, emptyFeed, now, source)
   for (const file of activeFiles) if (file.feed) next = applyFeed(next, file.feed, now, file.path)
+  next = applyAsksFeeds(next, root, activeFiles, now, FEED_TTL_MS)
   const validPaths = new Set(activeFiles.filter(file => file.feed).map(file => file.path))
   const carriedWarnings = (next.untrackedWork ?? []).filter(
     w => !sourceUnder(w.feedSource, root) || (present.has(w.feedSource) && !validPaths.has(w.feedSource)),
@@ -264,9 +314,16 @@ export function applyFeedFiles(
   return next
 }
 
-function clearRetiredSourceManaged(ledger: Ledger, now: number, source?: string): Ledger {
+function clearRetiredSourceManaged(
+  ledger: Ledger,
+  now: number,
+  source?: string,
+  keptSources: Set<string> = new Set((ledger.watchedFeeds ?? []).map(f => f.feedSource)),
+): Ledger {
   const matches = (entry: { sourceManaged?: true; feedSource?: string }) =>
-    entry.sourceManaged === true && (source === undefined || entry.feedSource === source)
+    entry.sourceManaged === true &&
+    !keptSources.has(entry.feedSource ?? '') &&
+    (source === undefined || entry.feedSource === source)
   let next = ledger.items.some(matches) ? { ...ledger, items: ledger.items.filter(i => !matches(i)) } : ledger
   for (const finding of next.findings)
     if (matches(finding))

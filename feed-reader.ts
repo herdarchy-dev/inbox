@@ -2,7 +2,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-import { MAX_FEED_FILE_BYTES, parseFeed, skippedFeedPaths, type FeedFile } from './hooks/feed'
+import { MAX_FEED_FILE_BYTES, parseFeedDetail, skippedFeedPaths, type FeedFile } from './hooks/feed'
 
 type FeedReadIo = {
   resolve(path: string): string
@@ -29,10 +29,10 @@ export async function readFeedFiles(path: string | undefined, io = feedIo, skipP
     files,
     skippedPaths: await skippedFeedPaths(files, skipPaths, io),
   })
-  const read = async (path: string, size: number) => ({
-    path,
-    feed: size > MAX_FEED_FILE_BYTES ? null : parseFeed(await io.read(path)),
-  })
+  const read = async (path: string, size: number): Promise<FeedFile> =>
+    size > MAX_FEED_FILE_BYTES
+      ? { path, feed: null, error: 'file exceeds 256 KiB' }
+      : { path, ...parseFeedDetail(await io.read(path)) }
   try {
     const info = await io.stat(root)
     if (info.isFile()) return result([await read(root, info.size)])
@@ -44,7 +44,7 @@ export async function readFeedFiles(path: string | undefined, io = feedIo, skipP
       try {
         files.push(await read(file, (await io.stat(file)).size))
       } catch (error) {
-        if (!missing(error)) files.push({ path: file, feed: null })
+        if (!missing(error)) files.push({ path: file, feed: null, error: 'could not read file' })
       }
     }
     return result(files)

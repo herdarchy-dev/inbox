@@ -1,4 +1,11 @@
-import { applyFeedFiles, FEED_POLL_MS, MAX_FEED_FILE_BYTES, parseFeed, skippedFeedPaths, type FeedFile } from './feed'
+import {
+  applyFeedFiles,
+  FEED_POLL_MS,
+  MAX_FEED_FILE_BYTES,
+  parseFeedDetail,
+  skippedFeedPaths,
+  type FeedFile,
+} from './feed'
 import { resolveInboxFeedPath } from './feed-path'
 import type { Run } from './gh'
 import type { Ledger } from '../types'
@@ -62,12 +69,12 @@ export function feedPoll(
     ])
     await commit(ledger => applyFeedFiles(ledger, path, files, at, skipped))
   }
-  const read = async (file: string, stat: FsStat) =>
+  const read = async (file: string, stat: FsStat): Promise<Pick<FeedFile, 'feed' | 'error'>> =>
     stat.size > MAX_FEED_FILE_BYTES
-      ? null
+      ? { feed: null, error: 'file exceeds 256 KiB' }
       : stat.mtimeMs === mtimes.get(file)
-        ? undefined
-        : parseFeed(await readFile(file))
+        ? { feed: undefined }
+        : parseFeedDetail(await readFile(file))
 
   return async sessionId => {
     if (isRunning) return
@@ -78,9 +85,9 @@ export function feedPoll(
       const root: FsStat = await stat(path)
       if (root.kind === 'file') {
         try {
-          const feed = await read(path, root)
+          const parsed = await read(path, root)
           mtimes.set(path, root.mtimeMs)
-          await save([{ path, feed }])
+          await save([{ path, ...parsed }])
         } catch {
           return
         }
@@ -96,7 +103,7 @@ export function feedPoll(
         try {
           const current: FsStat = await stat(file)
           if (current.isLink || current.kind !== 'file') continue
-          files.push({ path: file, feed: await read(file, current) })
+          files.push({ path: file, ...(await read(file, current)) })
           nextMtimes.set(file, current.mtimeMs)
         } catch {
           files.push({ path: file, feed: undefined })
