@@ -164,6 +164,8 @@ export type RowView = {
   contextLine: string | null
   /** What happened before the question, or the missing-background marker for the terminal and desktop looks. */
   contextDisplayLine: string | null
+  /** The previous question, the owner's reply, and what changed, shown before a replacement question. */
+  replacementLine: string | null
 }
 
 export const NO_BACKGROUND_GIVEN = 'No background given'
@@ -173,6 +175,19 @@ export function questionContextOf(item: Pick<Item, 'context'> | null): string {
   const context = item?.context
 
   return context?.trim() ? context : NO_BACKGROUND_GIVEN
+}
+
+export function replacementLineOf(item: Pick<Item, 'replaced'> | null, now = 0): string | null {
+  const replaced = item?.replaced
+  if (!replaced) return null
+  const replies = replaced.replies
+    .map(reply => `"${clipLabel(reply.text, 120)}" (${ago(Math.max(0, now - reply.at))})`)
+    .join(' / ')
+  return [
+    `Previous question: ${clipLabel(replaced.ask, 100)}`,
+    'Your words on the previous question → What changed',
+    `${replies} → ${clipLabel(replaced.change, 120)}`,
+  ].join('\n')
 }
 
 /** Only a question has a recorded context line. */

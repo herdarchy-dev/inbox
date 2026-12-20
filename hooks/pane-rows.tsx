@@ -281,6 +281,15 @@ export function paneRows(
         gapY: (2 * SELECTED_GAP_PT) / DESKTOP_LINE_PT,
         children: [
           <Box key={`view-${row.id}`} position="absolute" top={0} bottom={0} left={0} width={1} />,
+          row.view?.replacementLine ? (
+            <Box key={`replacement-${row.id}`} flexDirection="column">
+              {row.view.replacementLine.split('\n').map((text, index) => (
+                <Text key={`replacement-${row.id}-${index}`} wrap="wrap" color={pal.muted}>
+                  {text}
+                </Text>
+              ))}
+            </Box>
+          ) : null,
           <Text wrap="wrap">
             <Text bold>{row.titleContent ?? row.title}</Text>
             {f?.isAfterTitle && !isStatusUnder ? (
@@ -332,6 +341,11 @@ export function paneRows(
         )}
         {isSelected ? (
           <Box flexDirection="column" flexShrink={1} flexGrow={1} paddingRight={1} paddingY={space.rowPad}>
+            {row.view?.replacementLine?.split('\n').map((text, index) => (
+              <Text key={`replacement-${row.id}-${index}`} wrap="wrap" color={pal.muted}>
+                {text}
+              </Text>
+            ))}
             {withSideAge(
               row,
               <Text wrap="wrap">

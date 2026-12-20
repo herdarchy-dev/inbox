@@ -97,6 +97,12 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+.line .replacement-line {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  white-space: pre-line;
+}
 .line .after {
   color: var(--muted);
 }

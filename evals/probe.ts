@@ -14,12 +14,13 @@ const state: {
   agent: 'claude' | 'codex'
   isGuided: boolean
   ledger: Partial<Ledger>
+  personReply: string
   lastActions: Record<string, LastAction>
   tools: CaseTools | null
 } = JSON.parse(readFileSync(values.state!, 'utf8'))
 const host = state.agent === 'codex' ? CODEX : CLAUDE_CODE
 let ledger = { ...EMPTY, ...state.ledger } as Ledger
-const presses = { lastActions: state.lastActions, turnStartedAt: Date.now() }
+const presses = { lastActions: state.lastActions, turnStartedAt: Date.now(), personReply: state.personReply }
 const offered = probeTools(host, state.tools)
 
 /** Claude Code reads the guidance in `close`'s description, as in the mod; the other agents get it another way. */

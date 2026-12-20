@@ -1491,7 +1491,7 @@ function closedFindingRecord(finding, closing, now, askedAs) {
   return { ...finding, ...askedAs ? { askedAs } : {}, ...closing, closedAt: now };
 }
 function closeByAgent(host, ledger, id, how, now) {
-  const closing = "answer" in how ? { how: "answered", outcome: how.answer } : { how: "claude", outcome: `closed by ${host.agent}: ${how.reason}` };
+  const closing = "answer" in how ? { how: "answered", outcome: how.answer, ...how.reason ? { closeReason: how.reason } : {} } : { how: "claude", outcome: `closed by ${host.agent}: ${how.reason}`, closeReason: how.reason };
   const item = ledger.items.find((i) => i.id === id);
   if (item?.sourceManaged)
     return { ledger, closed: null };
@@ -4968,6 +4968,18 @@ function questionContextOf(item) {
   const context = item?.context;
   return context?.trim() ? context : NO_BACKGROUND_GIVEN;
 }
+function replacementLineOf(item, now = 0) {
+  const replaced = item?.replaced;
+  if (!replaced)
+    return null;
+  const replies = replaced.replies.map((reply) => `"${clipLabel(reply.text, 120)}" (${ago(Math.max(0, now - reply.at))})`).join(" / ");
+  return [
+    `Previous question: ${clipLabel(replaced.ask, 100)}`,
+    "Your words on the previous question \u2192 What changed",
+    `${replies} \u2192 ${clipLabel(replaced.change, 120)}`
+  ].join(`
+`);
+}
 function contextLineOf(type, item) {
   return type === "question" ? item?.context || null : null;
 }
@@ -6997,6 +7009,10 @@ var RECORD_SCHEMA = {
     document: {
       type: "string",
       description: "For a Markdown report the user should read in the inbox: its absolute local file path."
+    },
+    replaces: {
+      type: "string",
+      description: "For a replacement question: the close id of the earlier question whose reply and close reason it carries."
     }
   },
   required: ["kind"]
@@ -7011,7 +7027,11 @@ var CLOSE_SCHEMA = {
     },
     reason: {
       type: "string",
-      description: 'Otherwise, why it is closed, in at most 8 words, such as "no longer applies: Inbox kept".'
+      description: "Why this question is closed or what changed, in at most 8 words. Give it even when you also give the user's answer."
+    },
+    reply: {
+      type: "string",
+      description: "When this question responds to the user's latest message, quote their exact words about it. Omit when the message is unrelated."
     }
   },
   required: ["id"]
@@ -7100,9 +7120,10 @@ function recordDescription(host) {
 - question: a decision, approval or piece of information only the user has, which you need before you go on. Give options, and rec with why when you recommend one. This includes an act you hold until they say so, such as "say when you want those committed".
 - task: a step only the user can do, such as signing in or running a command with their password. Put the commands, files and links in steps, and fill detail with what holds the task up and what the step leads to. A step your own tools can take is not a task: take it, or ask for their OK as a question when it changes something other people see.
 For any kind with a Markdown report the user should read, give its absolute local path in document. The inbox checks the file and shows a short excerpt; do not use this field for a file they should edit.
+When continuing a question the user replied to, first close it with reply quoting their exact words and a short reason for what changed. Then pass its close id in replaces on the next question you record.
 Do not record rhetorical questions, offers to continue when continuing is the default, FYIs, or invitations to look at finished work.`;
 }
-var CLOSE_DESCRIPTION = `Close an open item or finding by an id from the latest "inbox:" text.`;
+var CLOSE_DESCRIPTION = `Close an open item or finding by an id from the latest "inbox:" text. When closing a question in response to the user's latest message, include reply with their exact relevant words and give a short reason for what changed. Omit reply when their message is unrelated. The result tells you to pass the close id in replaces if you record a continuing question.`;
 function tasksDescription(host) {
   return `Keep your task tree current when you make a plan, start work, finish work or drop work. Add, update, move, complete or note tasks. A task is your own work plan, never a question or a step for the user; use ${host.recordTool} for those.
 
@@ -7398,6 +7419,7 @@ var MAX_OPTION = 60;
 var MAX_OPTIONS = 8;
 var MAX_STEPS = 3;
 var MAX_REASON = 120;
+var MAX_OWNER_REPLY = 2000;
 function raw(value) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -7450,6 +7472,22 @@ function recordItem(host, ledger, input, now, fields = V0_3_TOOL_FIELDS) {
   const documentError = cut(input.document_error, 160);
   const documentNote = documentError ? ` The Markdown report was not attached: ${documentError}` : "";
   const kind = input.kind;
+  const replacesId = cut(input.replaces, 80).replace(/^\[|\]$/g, "");
+  let replaced;
+  if (replacesId) {
+    if (kind !== "question")
+      return unchanged(ledger, "Not recorded: replaces is only for a continuing question.");
+    const previous = ledger.closed.findLast((c) => c.id === replacesId);
+    if (previous?.kind !== "question" || !previous.item || !previous.item.replies?.length)
+      return unchanged(ledger, "Not recorded: replaces must name a closed question with a saved reply.");
+    const change = previous.closeReason?.trim() || previous.outcome.replace(/^closed by [^:]+:\s*/i, "").trim();
+    replaced = {
+      ask: previous.ask,
+      replies: previous.item.replies,
+      change: change || previous.outcome,
+      closedAt: previous.at
+    };
+  }
   const entry = {
     kind,
     ask,
@@ -7459,7 +7497,8 @@ function recordItem(host, ledger, input, now, fields = V0_3_TOOL_FIELDS) {
     isDesignChoice,
     ...recReason ? { recReason } : {},
     ...detail ? { detail } : {},
-    ...document ? { document, documentPreview } : {}
+    ...document ? { document, documentPreview } : {},
+    ...replaced ? { replaced } : {}
   };
   const r = addAgentItem(ledger, entry, now);
   if (r.is === "source-managed")
@@ -7484,7 +7523,7 @@ function recordItem(host, ledger, input, now, fields = V0_3_TOOL_FIELDS) {
       ...r.isNewReason ? ["gave its recommendation your reason"] : [],
       ...before && after ? bodyChanges(before, after) : []
     ];
-    const sameText = before !== undefined && after !== undefined && before.ask === ask && JSON.stringify(before.options) === JSON.stringify(options) && before.kind === input.kind && before.rec === after.rec && before.recReason === after.recReason && before.detail === after.detail && JSON.stringify(before.helps) === JSON.stringify(after.helps) && before.document === after.document && before.documentPreview === after.documentPreview && before.isDesignChoice === after.isDesignChoice && JSON.stringify(before.context) === JSON.stringify(after.context) && JSON.stringify(before.optionDescriptions) === JSON.stringify(after.optionDescriptions);
+    const sameText = before !== undefined && after !== undefined && before.ask === ask && JSON.stringify(before.options) === JSON.stringify(options) && before.kind === input.kind && before.rec === after.rec && before.recReason === after.recReason && before.detail === after.detail && JSON.stringify(before.helps) === JSON.stringify(after.helps) && before.document === after.document && before.documentPreview === after.documentPreview && before.isDesignChoice === after.isDesignChoice && JSON.stringify(before.context) === JSON.stringify(after.context) && JSON.stringify(before.optionDescriptions) === JSON.stringify(after.optionDescriptions) && JSON.stringify(before.replaced) === JSON.stringify(after.replaced);
     return unchanged(recorded, `${alreadyOpenAnswer(r.id, changes, sameText, changes.length > 0)}${leftOut}${documentNote}`);
   }
   return {
@@ -7532,7 +7571,8 @@ function recordClose(host, ledger, input, now, presses) {
   const id = cut(input.id, 80).replace(/^\[|\]$/g, "");
   const answer = cut(input.answer, 80);
   const reason = cut(input.reason, 80);
-  if (id === "" || answer === "" && reason === "")
+  const quotedReply = cut(input.reply, MAX_OWNER_REPLY);
+  if (id === "" || answer === "" && reason === "" && !quotedReply)
     return unchanged(ledger, "Not closed: give the id, and the user's answer or a reason.");
   if (answer === "" && isRecordedAfterCompare(ledger, id, presses))
     return unchanged(ledger, "Not closed: your record updated this question, and it stays open for the user.");
@@ -7541,11 +7581,26 @@ function recordClose(host, ledger, input, now, presses) {
     return unchanged(ledger, "Not closed: the user asked a question back, so it stays open. Answer them in your reply, and close it when they decide.");
   if (ledger.items.some((item) => item.id === id && item.sourceManaged) || ledger.findings.some((finding) => finding.id === id && finding.sourceManaged))
     return unchanged(ledger, "Not closed: this row is owned by the active-items source. Update that source instead.");
-  const r = closeByAgent(host, ledger, id, answer ? { answer } : { reason }, now);
+  const latestMessage = presses.personReply?.trim() ?? "";
+  const normalizeReply = (text) => text.trim().replace(/\s+/g, " ");
+  if (quotedReply) {
+    if (item?.kind !== "question")
+      return unchanged(ledger, "Not closed: reply is only for a question.");
+    if (!reason)
+      return unchanged(ledger, "Not closed: give a short reason for what changed when saving a reply.");
+    if (!latestMessage || !normalizeReply(latestMessage).includes(normalizeReply(quotedReply)))
+      return unchanged(ledger, "Not closed: reply must quote the user's latest message exactly.");
+  }
+  const replyAt = presses.turnStartedAt ?? now;
+  const withReply = quotedReply ? {
+    ...ledger,
+    items: ledger.items.map((candidate) => candidate.id === id ? { ...candidate, replies: [...candidate.replies ?? [], { text: quotedReply, at: replyAt }] } : candidate)
+  } : ledger;
+  const r = closeByAgent(host, withReply, id, answer ? { answer, ...reason ? { reason } : {} } : { reason }, now);
   if (r.closed && "item" in r.closed)
     return {
       ledger: r.ledger,
-      result: `Closed. The user sees it in ${host.surface} with its outcome. ${NAME_BY_CONTENT}`,
+      result: `Closed. The user sees it in ${host.surface} with its outcome. ${quotedReply ? `If you record a continuing question, pass replaces: ${id} on that record call. ` : ""}${NAME_BY_CONTENT}`,
       personLine: `Closed: ${r.closed.item.ask}`
     };
   if (r.closed)
@@ -7976,7 +8031,8 @@ function inboxView({
       holdsUpLine: held.length > 0 ? `${HOLDS_UP_TEXT} ${held.join(", ")}` : null,
       recLine: state.is === "open" ? recLineOf(row.item) : null,
       contextLine: state.is === "open" ? contextLineOf(row.type, row.item) : null,
-      contextDisplayLine: contextDisplayLineOf(row.type, row.item)
+      contextDisplayLine: contextDisplayLineOf(row.type, row.item),
+      replacementLine: replacementLineOf(row.item, now)
     };
   };
   const itemRow = (item) => {
@@ -8699,7 +8755,11 @@ function completedAttempt(state, deliveryId, outcome) {
   };
 }
 function recorded(host, s, tool, args, now, fields) {
-  const presses = { lastActions: s.lastActions, turnStartedAt: s.presence.turnStartedAt };
+  const presses = {
+    lastActions: s.lastActions,
+    turnStartedAt: s.presence.turnStartedAt,
+    personReply: s.turn.person
+  };
   const r = toolAnswer(host, s.ledger, tool, args, now, presses, fields, s.taskTree);
   const ledger = withOrderStatuses(r.ledger, s.prViews.views);
   const taskTree = r.taskTree ?? s.taskTree;
@@ -10930,6 +10990,9 @@ function drawLine(line, isSelected, d) {
   }
   const pad = line.depth * 2;
   const out = [];
+  const indent = (line.lead === null ? UNLED_INDENT : INDENT) + pad;
+  if (line.row?.replacementLine)
+    out.push(...indentedLinks(line.row.replacementLine, indent, width, Infinity, s.dim, s.link));
   const status = line.status ? `${line.status.separator ?? "  "}${line.status.tone ? s.tone(line.status.tone, line.status.text) : s.dim(line.status.text)}${s.dim(line.status.rest)}` : "";
   const statusUnder = line.feedback && line.settled === null && !isShut(line, ui) && isStatusUnderActions(line.feedback.source, isSelected) ? line.feedback : null;
   const mark = markText(line.mark, now, s);
@@ -10944,7 +11007,6 @@ function drawLine(line, isSelected, d) {
   out.push(spread(fit(`${head}${title}${status}${after}`, besideAge), `${age} `, width));
   if (line.settled || isShut(line, ui))
     return out;
-  const indent = (line.lead === null ? UNLED_INDENT : INDENT) + pad;
   const contextLine = isSelected ? line.row?.contextLine : null;
   if (contextLine)
     out.push(...indentedLinks(contextLine, indent, width, Infinity, s.dim, s.link));
@@ -12170,6 +12232,7 @@ var CLAUDE_CODE_SUPPORT = {
   "option-links": { kind: "full" },
   "item-document": { kind: "full" },
   "document-preview": { kind: "full" },
+  "replaced-question-context": { kind: "full" },
   "record-link-guard": { kind: "full" },
   "task-pr-facts": { kind: "full" },
   "task-owner-facts": { kind: "full" },
@@ -12337,6 +12400,7 @@ var CODEX_SUPPORT = {
   "option-links": { kind: "full" },
   "item-document": { kind: "full" },
   "document-preview": { kind: "full" },
+  "replaced-question-context": { kind: "full" },
   "record-link-guard": { kind: "full" },
   "task-pr-facts": { kind: "full" },
   "task-owner-facts": { kind: "full" },
@@ -12477,6 +12541,7 @@ var OMP_SUPPORT = {
   },
   "item-document": { kind: "full" },
   "document-preview": { kind: "full" },
+  "replaced-question-context": { kind: "full" },
   "record-link-guard": { kind: "full" },
   "task-pr-facts": { kind: "full" },
   "task-owner-facts": { kind: "full" },

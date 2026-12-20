@@ -57,7 +57,7 @@ test('store key inventory follows CLAUDE_CONFIG_DIR and treats missing store as 
 })
 
 test('registry covers every remaining terminal view, scenario, and width once', () => {
-  assert.equal(registry.length, 35)
+  assert.equal(registry.length, 37)
   assert.equal(new Set(registry.map(entry => entry.file)).size, registry.length)
   assert.deepEqual(new Set(registry.map(entry => entry.width)), new Set([75, 87, 110, 200]))
   assert.deepEqual(
@@ -66,7 +66,9 @@ test('registry covers every remaining terminal view, scenario, and width once', 
   )
   assert.deepEqual(
     registry.filter(entry => entry.view === 'asks').map(({ scenario, width }) => `${scenario}:${width}`),
-    'empty:200 empty:110 busy:200 busy:110 busy:87 empty:87 japanese:75 japanese:110'.split(' '),
+    'empty:200 empty:110 busy:200 busy:110 busy:87 empty:87 replaced:200 replaced:110 japanese:75 japanese:110'.split(
+      ' ',
+    ),
   )
   assert.deepEqual(
     registry

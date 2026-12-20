@@ -70,6 +70,8 @@ export type RowBlock = {
   depth: 0 | 1
   mark: Mark | null
   title: string
+  /** Previous question context, shown before the replacement question title. */
+  beforeTitle?: string[]
   age: string | null
   /** The row's press status, or a Closed line's outcome, with the press result it reads when it has one. */
   feedback: { text: string; tone: Tone; source: Feedback | null } | null

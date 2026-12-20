@@ -211,6 +211,7 @@ function itemRow(v: View, r: RowView): Row {
     ...(v.isNextBuild === true && r.holdsUpLine ? { holdsUp: r.holdsUpLine } : {}),
     ...(r.recLine ? { recLine: r.recLine } : {}),
     ...(r.contextLine ? { context: r.contextLine } : {}),
+    ...(r.replacementLine ? { replacement: r.replacementLine } : {}),
     age: r.at === null ? undefined : shortAgo(v.at - r.at),
     ...(r.detail || described.length > 0 || r.document
       ? {

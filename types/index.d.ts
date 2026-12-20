@@ -206,6 +206,19 @@ export type Item = {
    * else from a dialog question this item copies.
    */
   optionDescriptions?: Record<string, string>
+  /** The person's exact messages about this question, kept with it when an agent closes it. */
+  replies?: OwnerReply[]
+  /** The question and exchange that this question continues. */
+  replaced?: ReplacedQuestion
+}
+
+export type OwnerReply = { text: string; at: number }
+
+export type ReplacedQuestion = {
+  ask: string
+  replies: OwnerReply[]
+  change: string
+  closedAt: number
 }
 
 /**
@@ -249,6 +262,8 @@ export type Closed = {
   ask: string
   label?: string
   outcome: string
+  /** The agent's short explanation of what changed, including on a question it closes with the user's answer. */
+  closeReason?: string
   /**
    * How it closed: the person answered it, marked a task done or ran its
    * command, or dismissed it; it expired unanswered; Claude closed it with a
@@ -999,11 +1014,13 @@ declare module 'claude-code' {
       design_choice?: boolean
       detail?: string
       document?: string
+      replaces?: string
     }
     mcp__inbox__close: {
       id: string
       answer?: string
       reason?: string
+      reply?: string
     }
     mcp__inbox__order_prs: {
       repo?: string
