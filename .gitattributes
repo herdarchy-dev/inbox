@@ -10,3 +10,23 @@ codex/plugin/dist/server.mjs linguist-generated=true
 codex/plugin/dist/server-handler.mjs linguist-generated=true
 # Built by npm --prefix codex run build from codex/src and hooks/
 codex/plugin/dist/update.mjs linguist-generated=true
+# Built by npm --prefix codex run build from hooks/compare-page.html
+codex/plugin/dist/compare-page.html linguist-generated=true
+# Built by npm --prefix herdr run build from herdr/src and hooks/
+codex/plugin/dist/herdr-mod/main.js linguist-generated=true
+# Built by npm --prefix herdr run build from herdr/build.ts
+codex/plugin/dist/herdr-mod/mod.json linguist-generated=true
+# Built by npm --prefix herdr run build from herdr/src and hooks/
+herdr/mod/inbox/main.js linguist-generated=true
+# Built by npm --prefix herdr run build from herdr/build.ts
+herdr/mod/inbox/mod.json linguist-generated=true
+# Built by npm --prefix omp run build from hooks/compare-page.html
+omp/dist/compare-page.html linguist-generated=true
+# Built by npm --prefix herdr run build from herdr/src and hooks/
+omp/dist/herdr-mod/main.js linguist-generated=true
+# Built by npm --prefix herdr run build from herdr/build.ts
+omp/dist/herdr-mod/mod.json linguist-generated=true
+# Built by npm --prefix omp run build from omp/src and hooks/
+omp/dist/host.js linguist-generated=true
+# Built by node scripts/build-tool-inputs.mjs from hooks/tools.ts
+types/parts/tool-inputs.d.ts linguist-generated=true
