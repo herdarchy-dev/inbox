@@ -1,7 +1,10 @@
-import { createTaskProjection, taskTreeFromExport, writeProjectionAtomically } from './task-projection'
+import { createTaskProjection, taskTreeHandoffFromExport, writeProjectionAtomically } from './task-projection'
 import { modTaskTreeExport } from './mod-task-tree-export'
-import type { ProjectionFiles } from './task-projection'
+import { withTaskTreeHandoff } from './mod-sessions'
+import { isBlankLedger } from './ledger'
+import type { ProjectionFiles, TaskTreeHandoff } from './task-projection'
 import type { Run } from './gh'
+import type { Session } from '../types'
 
 const COMMAND_TIMEOUT_MS = 10_000
 
@@ -58,15 +61,20 @@ export async function modTaskProjection(fs: ModProjectionFs, run: Run) {
   const applyHandoff = async (
     sessionId: string,
     hasTasks: () => Promise<boolean>,
-    writeTree: (tree: NonNullable<ReturnType<typeof taskTreeFromExport>>) => Promise<unknown>,
+    hasImportedAsks: (sourceSessionId: string) => Promise<boolean>,
+    writeHandoff: (handoff: TaskTreeHandoff) => Promise<unknown>,
   ) => {
     const trimmed = (await fs.handoff())?.trim()
-    if (!trimmed || (await hasTasks())) return
+    if (!trimmed) return
     try {
       if (!(await fs.exists(trimmed))) return
       const [text, now] = await Promise.all([fs.read(trimmed), fs.now()])
-      const handoff = taskTreeFromExport(text, sessionId, now)
-      if (handoff) await writeTree(handoff)
+      const handoff = text ? taskTreeHandoffFromExport(text, sessionId, now) : null
+      if (!handoff) return
+      const [isImported, isPopulated] = await Promise.all([hasImportedAsks(handoff.sourceSessionId), hasTasks()])
+      const asks = isImported ? [] : handoff.asks
+      const tree = isPopulated ? null : handoff.tree
+      if (asks.length > 0 || tree) await writeHandoff({ ...handoff, tree, asks })
     } catch {}
   }
   return {
@@ -80,3 +88,24 @@ export async function modTaskProjection(fs: ModProjectionFs, run: Run) {
 }
 
 export type ModTaskProjection = Awaited<ReturnType<typeof modTaskProjection>>
+
+/**
+ * Applies the startup snapshot to the fresh Claude session through its normal save path. Returns whether the ledger
+ * was blank before, since carried asks are not a sign that this conversation's own turns were read.
+ */
+export async function applyModTaskHandoff(
+  projection: ModTaskProjection | null,
+  sessionId: string,
+  isLoading: () => boolean,
+  readSession: () => Promise<Session>,
+  commit: (change: (session: Session) => Session) => Promise<unknown>,
+): Promise<boolean> {
+  const wasBlank = isBlankLedger((await readSession()).ledger)
+  await projection?.applyHandoff(
+    sessionId,
+    async () => !isLoading() || (await readSession()).taskTree.length > 0,
+    async sourceSessionId => (await readSession()).askHandoffSources.includes(sourceSessionId),
+    handoff => (isLoading() ? commit(session => withTaskTreeHandoff(session, handoff)) : Promise.resolve()),
+  )
+  return wasBlank
+}

@@ -4,7 +4,7 @@ import { currentTaskText } from './task-text'
 import { taskFactsAfterTreeUpdate } from './task-mismatches'
 import { pruneFinishedTaskRoots } from './task-prune'
 import { TASK_HISTORY_LIMIT, TASK_NODE_LIMIT } from './task-tree'
-import type { Session, TaskHistoryEvent, TaskNode, TaskOwner, TaskStatusMismatch, TaskTree } from '../types'
+import type { Item, Session, TaskHistoryEvent, TaskNode, TaskOwner, TaskStatusMismatch, TaskTree } from '../types'
 
 const TASK_PROJECTION_VERSION = 1
 
@@ -40,7 +40,10 @@ type TaskTreeExport = {
   session_id: string
   saved_at: string
   tasks: ExportedTaskNode[]
+  asks: Item[]
 }
+
+export type TaskTreeHandoff = { sourceSessionId: string; tree: TaskTree | null; asks: Item[] }
 
 type AtomicProjectionFiles = {
   mkdir?: (path: string) => Promise<void>
@@ -68,6 +71,7 @@ export function taskTreeExport(
   tree: TaskTree,
   mismatches: readonly TaskStatusMismatch[],
   savedAt: number,
+  asks: readonly Item[] = [],
 ): TaskTreeExport {
   const warningKeys = new Map<string, Set<TaskTreeExportWarning>>()
   for (const mismatch of mismatches) {
@@ -96,6 +100,7 @@ export function taskTreeExport(
       issue: task.links?.issue ?? null,
       warnings: [...(warningKeys.get(task.id) ?? [])],
     })),
+    asks: asks.map(item => ({ ...item })),
   }
 }
 
@@ -206,6 +211,44 @@ export function taskTreeFromExport(text: string, currentSessionId: string, now: 
       }
     })
     return tree.length > 0 ? tree : null
+  } catch {
+    return null
+  }
+}
+
+/** Restores the tasks and complete open ask records from a previous session's snapshot. */
+export function taskTreeHandoffFromExport(text: string, currentSessionId: string, now: number): TaskTreeHandoff | null {
+  try {
+    const parsed = JSON.parse(text) as Partial<TaskTreeExport>
+    if (
+      parsed?.schema !== 1 ||
+      !Array.isArray(parsed.tasks) ||
+      typeof parsed.session_id !== 'string' ||
+      parsed.session_id === currentSessionId
+    )
+      return null
+    const asks: Item[] = []
+    const seen = new Set<string>()
+    for (const ask of Array.isArray(parsed.asks) ? parsed.asks : []) {
+      if (
+        !ask ||
+        typeof ask !== 'object' ||
+        typeof ask.id !== 'string' ||
+        !ask.id.trim() ||
+        (ask.kind !== 'question' && ask.kind !== 'task') ||
+        typeof ask.ask !== 'string' ||
+        !ask.ask.trim() ||
+        !Array.isArray(ask.options) ||
+        !Array.isArray(ask.helps) ||
+        !Number.isSafeInteger(ask.turn) ||
+        seen.has(ask.id)
+      )
+        continue
+      seen.add(ask.id)
+      asks.push({ ...ask })
+    }
+    const tree = taskTreeFromExport(text, currentSessionId, now)
+    return tree || asks.length > 0 ? { sourceSessionId: parsed.session_id, tree, asks } : null
   } catch {
     return null
   }

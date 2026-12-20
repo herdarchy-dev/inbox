@@ -3,9 +3,10 @@ import { describe, expect, test } from 'claude-code/testing'
 import { modTaskProjection } from '../hooks/mod-task-projection'
 import { modTaskTreeExport } from '../hooks/mod-task-tree-export'
 import { taskTreeExport, taskTreeFromExport, writeProjectionAtomically } from '../hooks/task-projection'
+import { withTaskTreeHandoff } from '../hooks/mod-sessions'
 import { TASK_NODE_LIMIT } from '../hooks/task-tree'
 import { emptySession } from '../hooks/session-files'
-import type { TaskNode, TaskTree } from '../types'
+import type { Item, TaskNode, TaskTree } from '../types'
 
 const node = (id: string, status: TaskNode['status'] = 'working', changes: Partial<TaskNode> = {}): TaskNode => ({
   id,
@@ -19,6 +20,42 @@ const node = (id: string, status: TaskNode['status'] = 'working', changes: Parti
   updatedAt: 1,
   history: [],
   ...changes,
+})
+
+const askItem = (id: string, kind: Item['kind'], ask: string): Item => ({
+  id,
+  kind,
+  label: '1',
+  ask,
+  context: 'Context from the outgoing session',
+  detail: 'Details for the person',
+  options: kind === 'question' ? ['Keep', 'Replace'] : [],
+  rec: kind === 'question' ? 'Keep' : null,
+  recReason: kind === 'question' ? 'Preserves existing behavior' : undefined,
+  helps: [],
+  turn: 7,
+  at: 700,
+  from: 'record',
+})
+
+/** An outgoing session with these open asks and one ask it already closed. */
+const outgoingSession = (items: Item[]) => ({
+  ...emptySession(),
+  ledger: {
+    ...emptySession().ledger,
+    items,
+    closed: [
+      {
+        id: 'i3',
+        kind: 'question' as const,
+        ask: 'Already answered',
+        outcome: 'Keep',
+        how: 'answered' as const,
+        at: 600,
+        item: askItem('i3', 'question', 'Already answered'),
+      },
+    ],
+  },
 })
 
 const exportTreeWith = (changes: Partial<Parameters<typeof modTaskTreeExport>[0]> = {}) =>
@@ -63,7 +100,7 @@ describe('task-tree export', () => {
       owner,
       pr: 'https://github.com/org/repo/pull/1',
     })
-    expect(Object.keys(exported).sort()).toEqual(['saved_at', 'schema', 'session_id', 'tasks'])
+    expect(Object.keys(exported).sort()).toEqual(['asks', 'saved_at', 'schema', 'session_id', 'tasks'])
     expect(exported.tasks[0]).toMatchObject({
       created_at: '1970-01-01T00:00:00.001Z',
       weight: 1,
@@ -138,7 +175,8 @@ describe('task-tree export', () => {
     await projection.applyHandoff(
       'new-session',
       async () => false,
-      async tree => void written.push(tree),
+      async () => false,
+      async handoff => void written.push(handoff.tree ?? []),
     )
     expect(written).toHaveLength(1)
     expect(written[0]?.[0]?.id).toBe('carried')
@@ -146,9 +184,100 @@ describe('task-tree export', () => {
     await projection.applyHandoff(
       'new-session',
       async () => true,
-      async tree => void written.push(tree),
+      async () => false,
+      async handoff => void written.push(handoff.tree ?? []),
     )
     expect(written).toHaveLength(1)
+  })
+
+  test('exports only open asks, and refreshes the snapshot when an ask is recorded or closed with no task change', async () => {
+    const writes: string[] = []
+    const exportTree = exportTreeWith({ write: async (_path, text) => void writes.push(text) })
+    const question = askItem('i4', 'question', 'Choose a runtime')
+    const task = askItem('i5', 'task', 'Create the release tag')
+    const outgoing = outgoingSession([question, task])
+    const outgoingSave = JSON.stringify(outgoing)
+
+    await exportTree('outgoing', outgoing, outgoing)
+    const first = JSON.parse(writes[0]!)
+    expect(first.asks).toEqual([question, task])
+    expect(writes[0]).not.toContain('Already answered')
+    expect(JSON.stringify(outgoing)).toBe(outgoingSave)
+
+    const laterAsk = askItem('i6', 'task', 'Update the changelog')
+    const recorded = { ...outgoing, ledger: { ...outgoing.ledger, items: [...outgoing.ledger.items, laterAsk] } }
+    await exportTree('outgoing', outgoing, recorded)
+    expect(JSON.parse(writes[1]!).asks).toEqual([question, task, laterAsk])
+
+    const closed = { ...recorded, ledger: { ...recorded.ledger, items: [question, laterAsk] } }
+    await exportTree('outgoing', recorded, closed)
+    expect(JSON.parse(writes[2]!).asks).toEqual([question, laterAsk])
+
+    await exportTree('outgoing', closed, closed)
+    expect(writes).toHaveLength(3)
+  })
+
+  test('imports each open ask once with its id, fields and times, before the first turn, and advances nextId', async () => {
+    const question = {
+      ...askItem('i8', 'question', 'Select a runtime'),
+      optionDescriptions: { Keep: 'Stays on the current runtime' },
+      isDesignChoice: true as const,
+      reportedAt: 750,
+      replies: ['a field a later version adds'],
+    }
+    const task = { ...askItem('i12', 'task', 'Publish the changelog'), turn: 9 }
+    const outgoing = outgoingSession([question, task])
+    const outgoingSave = JSON.stringify(outgoing)
+    let snapshot = ''
+    await exportTreeWith({ write: async (_path, text) => void (snapshot = text) })(
+      'outgoing-session',
+      outgoing,
+      outgoing,
+    )
+
+    let recipient = emptySession()
+    const projection = await modTaskProjection(
+      {
+        exists: async p => p === '/tmp/outgoing-session.json',
+        read: async () => snapshot,
+        write: async () => {},
+        home: async () => '/home/test',
+        handoff: async () => '/tmp/outgoing-session.json',
+        projection: async () => undefined,
+        now: async () => 5000,
+        log: () => {},
+      },
+      async () => ({ code: 0, stdout: '', stderr: '' }),
+    )
+    const importOnce = () =>
+      projection.applyHandoff(
+        'replacement-session',
+        async () => recipient.taskTree.length > 0,
+        async source => recipient.askHandoffSources.includes(source),
+        async handoff => {
+          recipient = withTaskTreeHandoff(recipient, handoff)
+        },
+      )
+
+    await importOnce()
+    const carried = [
+      { ...question, turn: -3 },
+      { ...task, turn: -1 },
+    ]
+    expect(recipient.ledger.items).toEqual(carried)
+    expect(recipient.ledger.closed).toEqual([])
+    expect(recipient.ledger.nextId).toBe(13)
+    expect(recipient.askHandoffSources).toEqual(['outgoing-session'])
+
+    await importOnce()
+    expect(recipient.ledger.items).toEqual(carried)
+    const handoff = { sourceSessionId: 'outgoing-session', tree: null, asks: [question, task] }
+    expect(withTaskTreeHandoff(recipient, handoff)).toBe(recipient)
+
+    recipient = { ...recipient, ledger: { ...recipient.ledger, items: [] } }
+    await importOnce()
+    expect(recipient.ledger.items).toEqual([])
+    expect(JSON.stringify(outgoing)).toBe(outgoingSave)
   })
 
   test('creates the parent directory, writes a temporary file, then renames it', async () => {

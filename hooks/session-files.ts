@@ -19,6 +19,7 @@ export function emptySession(): Session {
   return {
     ledger: EMPTY,
     taskTree: [],
+    askHandoffSources: [],
     taskTreeProjectionVersion: 0,
     taskTreeProjectionInvalidAt: null,
     taskTreeProjectionInvalidReported: false,
@@ -160,6 +161,9 @@ function sessionFields(saved: SavedSession, views: Record<string, PrView>): Sess
   return {
     ledger,
     taskTree,
+    askHandoffSources: Array.isArray(saved.askHandoffSources)
+      ? [...new Set(saved.askHandoffSources.filter((id): id is string => typeof id === 'string'))]
+      : [],
     taskTreeProjectionVersion:
       Number.isSafeInteger(saved.taskTreeProjectionVersion) && saved.taskTreeProjectionVersion! >= 0
         ? saved.taskTreeProjectionVersion!
