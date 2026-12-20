@@ -174,7 +174,7 @@ import {
   openRowIds,
   prRowIds,
 } from './arrivals'
-import { parseInline } from './inline'
+import { urlBreaks } from './inline'
 import {
   DESKTOP_OFFSET_ROUNDING,
   DESKTOP_ROW_PAD,
@@ -3177,7 +3177,7 @@ export const register: Register = on => {
     const prViews = shownPrs.map(x => x.pr)
     const pal = paletteFor(theme, look)
     const inlineText = (text: string) =>
-      parseInline(text).map((s, n) =>
+      urlBreaks(text, look === 'terminal').map((s, n) =>
         s.link ? (
           <Link key={String(n)} href={s.link} label={s.text} />
         ) : (

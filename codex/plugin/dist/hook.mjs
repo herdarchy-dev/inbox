@@ -158,6 +158,9 @@ function parseInline(text2, outer = {}) {
 function linkLabel(text2) {
   return parseInline(text2).map((span) => span.text).join("");
 }
+var URL_CHARS = "A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%";
+var URL_THEN_WIDE = new RegExp(`(https?://[${URL_CHARS}]+)(?=[^\\s\\x00-\\x7f])`, "g");
+var BARE_URL_END = new RegExp(`https?://[${URL_CHARS}]+$`);
 
 // ../hooks/ask-match.ts
 var CLOSED_CONTEXT_LIMIT = 12;

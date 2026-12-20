@@ -195,7 +195,7 @@ export function paneRows(
       isSelected && isInline && look === 'terminal' && row.clippedBody
         ? e.props.scroll.bodyRows -
           2 * space.rowPad -
-          lineCount(`${row.title}${shownAfter}`, titleWidth) -
+          lineCount(`${row.titleText ?? row.title}${shownAfter}`, titleWidth) -
           status.length -
           keyLines(keys, more, textWidth) -
           (isStatusUnder ? lineCount(f.text, textWidth) : 0)

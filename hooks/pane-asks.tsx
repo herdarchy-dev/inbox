@@ -3,7 +3,7 @@ import { bannerOf, emptyText, isResumable, READING_TEXT, stopBanner } from './ba
 import { isMaybeStale } from './band'
 import { DESKTOP_CHARS_PER_CELL, desktopTextPt } from './desktop-metrics'
 import { FINDING_GROUPS, HELD_MARK } from './help'
-import { linkLabel, parseInline } from './inline'
+import { linkLabel, shownText, urlBreaks } from './inline'
 import { safeDocumentMarkdown } from './pane-document'
 import { READ_FAILED_TEXT } from './mod-sessions'
 import { sessionState } from './mod-state'
@@ -78,7 +78,7 @@ export function paneAskRows(
     const wrapInline = (text: string, width: number, muted = false) =>
       terminalText(
         wrappedSpanLines(
-          parseInline(text).map(span => ({ ...span, ...(muted ? { isMuted: true as const } : {}) })),
+          urlBreaks(text, look === 'terminal').map(span => ({ ...span, ...(muted ? { isMuted: true as const } : {}) })),
           width,
           look === 'desktop' ? desktopTextPt : cellWidth,
         ),
@@ -103,6 +103,7 @@ export function paneAskRows(
       ...(isHandedOff ? { fold: {} } : {}),
       title: linkLabel(rowTitle(r, look)),
       titleContent: inlineText(rowTitle(r, look)),
+      titleText: shownText(rowTitle(r, look)),
       titleAfter: asked,
       ...(r.at === null ? {} : { at: r.at }),
       ...(subtitleLines.length > 1
@@ -175,6 +176,7 @@ export function paneAskRows(
     ...(r.state.is === 'handedOff' ? { fold: {} } : {}),
     title: linkLabel(r.title),
     titleContent: inlineText(r.title),
+    titleText: shownText(r.title),
     titleAfter: `${DOT}${ago(now - (r.at ?? now))}`,
     line: { text: linkLabel(r.title) },
     body: findingBody(r.detail ?? '', r.fileName, documentPreviewLine(r)),

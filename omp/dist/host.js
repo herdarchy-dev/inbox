@@ -218,6 +218,47 @@ function parseInline(text, outer = {}) {
 function linkLabel(text) {
   return parseInline(text).map((span) => span.text).join("");
 }
+var URL_CHARS = "A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%";
+var URL_THEN_WIDE = new RegExp(`(https?://[${URL_CHARS}]+)(?=[^\\s\\x00-\\x7f])`, "g");
+var BARE_URL_END = new RegExp(`https?://[${URL_CHARS}]+$`);
+function breakAfter(spans, ends) {
+  const out = [];
+  let held = [];
+  let isPending = false;
+  for (const span of spans) {
+    if (isPending && !span.text.trim())
+      held.push(span);
+    else if (isPending) {
+      const text = span.text.replace(/^[^\S\n]+/, "");
+      const kept = held.filter((h) => h.text.includes(`
+`));
+      if (kept.length > 0)
+        out.push(...kept, span);
+      else
+        out.push(...text.startsWith(`
+`) ? [] : [{ text: `
+` }], { ...span, text });
+      held = [];
+      isPending = ends(span);
+    } else {
+      out.push(span);
+      isPending = ends(span);
+    }
+  }
+  return [...out, ...held];
+}
+function breakAfterLinks(spans, isOn = true) {
+  return isOn ? breakAfter(spans, (span) => span.link !== undefined) : spans;
+}
+function breakAfterUrls(spans) {
+  const inText = spans.map((span) => span.link ? span : { ...span, text: span.text.replace(URL_THEN_WIDE, `$1
+`) });
+  return breakAfter(inText, (span) => !span.link && BARE_URL_END.test(span.text));
+}
+function urlBreaks(text, isOn = true) {
+  const spans = parseInline(text);
+  return isOn ? breakAfterLinks(breakAfterUrls(spans)) : spans;
+}
 function inlineLinks(text) {
   return parseInline(text).flatMap((span) => span.link ? [{ label: span.text, url: span.link }] : []);
 }
@@ -9285,7 +9326,7 @@ function indentedLinks(text, indent, width, maxLines, paint, link) {
   const lines = [[]];
   let used = 0;
   let hasSpace = false;
-  for (const span of parseInline(text)) {
+  for (const span of link ? breakAfterUrls(parseInline(text)) : urlBreaks(text)) {
     const value = span.link && !link ? `${span.text} (${span.link})` : span.text;
     for (const part of value.split(/(\n|[^\S\n]+)/).filter(Boolean)) {
       if (part === `
