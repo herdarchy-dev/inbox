@@ -39,6 +39,7 @@ export const CODEX_SUPPORT: ClientSupport['support'] = {
     reason: 'Codex has no idle timer, so it applies the feed at hooks and Inbox tab view requests.',
   },
   'meta-active-items': { kind: 'full' },
+  'asks-feed': { kind: 'full' },
   'meta-default-feed': { kind: 'full' },
   'untracked-work-warning': { kind: 'full' },
   'prs-empty-hint': {

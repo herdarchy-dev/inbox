@@ -27,6 +27,7 @@ export type FeatureId =
   | 'account-pr-list'
   | 'feed-findings'
   | 'meta-active-items'
+  | 'asks-feed'
   | 'meta-default-feed'
   | 'untracked-work-warning'
   | 'prs-empty-hint'

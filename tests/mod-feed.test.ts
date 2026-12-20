@@ -151,7 +151,15 @@ describe('the mod feed poller', () => {
       async change => void (ledger = change(ledger)),
     )
     await poll('s1')
-    expect([reads, ledger]).toEqual([0, EMPTY])
+    expect([reads, ledger.findings]).toEqual([0, []])
+    expect(ledger.items).toMatchObject([
+      {
+        kind: 'task',
+        sourceManaged: true,
+        feedKey: 'inbox/feed-rejected',
+        ask: 'large feed rejected: file exceeds 256 KiB',
+      },
+    ])
   })
 
   test('skips a projected file through relative and symlinked paths', async () => {

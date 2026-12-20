@@ -33,7 +33,8 @@ Part of [the look map](../looks.md#files).
 | `hooks/ask-match.ts` | Shared module. Whether two asks say the same thing, whether a new ask repeats an open or closed one, which option a recommendation names, and whether an answer is a question back. |
 | `hooks/ledger-close.ts` | Shared module. Closing and reopening items and findings, pruning closed records, and whether a closed record counts as handled, dismissed or lapsed. |
 | `hooks/ledger-update.ts` | Shared module. Applying a parsed update to the ledger, and adding findings and the items the agent records. Re-recording an item may replace its detail; per-reply updates keep it. |
-| `hooks/feed.ts` | Shared module. Validating feed snapshots, reconciling progress findings and source-managed tasks, keeping live mismatch warnings separate, and expiring only ordinary stale findings. |
+| `hooks/feed.ts` | Shared module. Validating feed snapshots, reconciling progress findings, mismatch warnings, and stale finding expiry. |
+| `hooks/feed-asks.ts` | Shared module. Reconciling asks feeds, row caps, stale/missing feeds, and rejected feed asks. |
 | `hooks/feed-path.ts` | Shared module. Selecting the configured feed or the default feed directory for the Herdr agent named `meta`, and reading that name through Herdr's read-only agent lookup. |
 | `hooks/host-tasks.ts` | Shared module. The agent's own task list: how each host's tool calls become `Session.hostTasks`, and the `<tasks>` lines the Status call reads. |
 | `hooks/status.ts` | Shared module. The parser for the Status call's lines, and `askStatus`, which asks the call again when its answer holds no operation. A line that is not an operation is left out. |
