@@ -34,11 +34,12 @@ function ghStandIn(answerOf: (number: string, repo: string) => PrAnswer) {
   return { run, queried, commands }
 }
 
-function hostOf(run: (args: string[]) => Promise<Answer>, start: Session, ownerRun?: Run) {
+function hostOf(run: (args: string[]) => Promise<Answer>, start: Session, ownerRun?: Run, queue = '') {
   let state = start
   let shared = NO_PR_SHARED
-  const host: Pick<SessionHost<Session>, 'now' | 'read' | 'update' | 'gh' | 'run'> = {
+  const host: Pick<SessionHost<Session>, 'now' | 'read' | 'update' | 'gh' | 'run' | 'taskReportQueue'> = {
     now: () => NOW,
+    taskReportQueue: async () => queue,
     read: async () => state,
     update: async change => (state = await change(state)),
     run: ownerRun,
@@ -248,4 +249,88 @@ test('owner fetches are bounded to five local owners per pass', async () => {
 
   expect(calls).toHaveLength(TASK_OWNER_FETCH_LIMIT)
   expect(calls.every(args => args.slice(0, 3).join(' ') === 'herdr agent get')).toBe(true)
+})
+
+test('a missing owner is recorded as gone', async () => {
+  const start = { ...emptySession(), taskTree: [taskWithOwner('t1', 'worker-1')] }
+  const run: Run = async () => ({
+    code: 1,
+    stdout: '',
+    stderr: JSON.stringify({ error: { code: 'agent_not_found' } }),
+  })
+  const { host, state } = hostOf(ghStandIn(() => null).run, start, run)
+
+  await fetchPrs(host, false)
+
+  expect(Object.values(state().taskOwnerFacts).map(fact => fact.state)).toEqual(['gone'])
+})
+
+test('a queued task owner is still asked about, so its idle state shows', async () => {
+  const queued = { ...taskWithOwner('t1', 'worker-1'), status: 'queued' as const }
+  const start = { ...emptySession(), taskTree: [queued] }
+  const run: Run = async () => ({
+    code: 0,
+    stdout: JSON.stringify({ result: { agent: { agent_status: 'idle' } } }),
+    stderr: '',
+  })
+  const { host, state } = hostOf(ghStandIn(() => null).run, start, run)
+
+  await fetchPrs(host, false)
+
+  expect(Object.values(state().taskOwnerFacts).map(fact => fact.state)).toEqual(['idle'])
+})
+
+test('an owner only a queued task names is never recorded as gone, but one a working task names is', async () => {
+  const queued = { ...taskWithOwner('t1', 'not-started'), status: 'queued' as const }
+  const run: Run = async () => ({
+    code: 1,
+    stdout: '',
+    stderr: JSON.stringify({ error: { code: 'agent_not_found' } }),
+  })
+  const only = hostOf(ghStandIn(() => null).run, { ...emptySession(), taskTree: [queued] }, run)
+  await fetchPrs(only.host, false)
+  expect(only.state().taskOwnerFacts).toEqual({})
+
+  const both = hostOf(
+    ghStandIn(() => null).run,
+    { ...emptySession(), taskTree: [queued, taskWithOwner('t2', 'not-started')] },
+    run,
+  )
+  await fetchPrs(both.host, false)
+  expect(Object.values(both.state().taskOwnerFacts).map(fact => fact.state)).toEqual(['gone'])
+})
+
+test('a queued task whose owner has reported shows as started, so a missing owner is recorded as gone', async () => {
+  const queued = { ...taskWithOwner('t1', 'w'), status: 'queued' as const }
+  const run: Run = async () => ({
+    code: 1,
+    stdout: '',
+    stderr: JSON.stringify({ error: { code: 'agent_not_found' } }),
+  })
+  const queue = JSON.stringify({ from: 'w', machine: 'local', text: 'STATUS running', t: NOW / 1000 })
+  const { host, state } = hostOf(ghStandIn(() => null).run, { ...emptySession(), taskTree: [queued] }, run, queue)
+
+  await fetchPrs(host, false)
+
+  expect(Object.values(state().taskOwnerFacts).map(fact => fact.state)).toEqual(['gone'])
+})
+
+test('a missing queued-only owner drops its earlier idle fact instead of keeping it', async () => {
+  const queued = { ...taskWithOwner('t1', 'q'), status: 'queued' as const }
+  const key = taskOwnerKey({ machine: 'local', agent: 'q' })
+  const start = {
+    ...emptySession(),
+    taskTree: [queued],
+    taskOwnerFacts: { [key]: { state: 'idle' as const, since: NOW - 60_000 } },
+  }
+  const run: Run = async () => ({
+    code: 1,
+    stdout: '',
+    stderr: JSON.stringify({ error: { code: 'agent_not_found' } }),
+  })
+  const { host, state } = hostOf(ghStandIn(() => null).run, start, run)
+
+  await fetchPrs(host, false)
+
+  expect(state().taskOwnerFacts).toEqual({})
 })

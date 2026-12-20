@@ -5740,7 +5740,7 @@ function upgradeSession(saved) {
 function sessionFields(saved, views) {
   const base = emptySession();
   const ledger = saved.ledger ? { ...base.ledger, ...upgradeLedger({ ...saved.ledger, items: saved.ledger.items ?? [] }) } : base.ledger;
-  const taskOwnerFacts = Object.fromEntries(Object.entries(saved.taskOwnerFacts ?? {}).filter((entry) => entry[0].length <= 256 && !!entry[1] && typeof entry[1] === "object" && ["working", "idle", "blocked", "done", "unreachable"].includes(entry[1].state) && Number.isFinite(entry[1].since) && entry[1].since >= 0).slice(-200));
+  const taskOwnerFacts = Object.fromEntries(Object.entries(saved.taskOwnerFacts ?? {}).filter((entry) => entry[0].length <= 256 && !!entry[1] && typeof entry[1] === "object" && ["working", "idle", "blocked", "done", "unreachable", "gone"].includes(entry[1].state) && Number.isFinite(entry[1].since) && entry[1].since >= 0).slice(-200));
   const taskTree = Array.isArray(saved.taskTree) ? saved.taskTree : taskTreeFromStatus(ledger.overview);
   return {
     ledger,
@@ -5822,7 +5822,7 @@ async function taskOwnerInHerdr(agent, run) {
   try {
     const result = await run(["herdr", "agent", "get", agent], { cwd: "/", timeoutMs: HERDR_TIMEOUT_MS });
     if (result.code !== 0)
-      return null;
+      return JSON.parse(result.stderr || result.stdout)?.error?.code === "agent_not_found" ? "gone" : null;
     const value = JSON.parse(result.stdout)?.result?.agent?.agent_status;
     return value !== "unknown" && HERDR_STATUSES.includes(value) ? value : null;
   } catch {
@@ -8096,7 +8096,7 @@ function observedTaskOwnerFact(previous, state, at) {
   return { state, since };
 }
 function isOwnerStalled(state) {
-  return state === "blocked" || state === "unreachable";
+  return state === "blocked" || state === "unreachable" || state === "gone";
 }
 function applyTaskOwnerFacts(tree, facts) {
   const stalledSince = {};
@@ -8296,7 +8296,9 @@ function timelineData(tree, segments, stalledSince, warnings, now, taskStatusMis
       const taskSegments = weightedTaskProgressSegments(tree, stalled, task.id);
       const progress = percent(taskSegments.total > 0 ? taskSegments.done / taskSegments.total : 0);
       const completedUnits = completedLeaves(tree, task.id);
-      const ownerLabel = taskOwnerLabel(task.links?.owner, ownerFacts);
+      const owner = task.links?.owner;
+      const hideGone = task.status === "queued" && owner && ownerFacts[taskOwnerKey(owner)]?.state === "gone";
+      const ownerLabel = taskOwnerLabel(owner, hideGone ? {} : ownerFacts);
       rows.push({
         task: timelineTask(task, now),
         depth,
@@ -8800,6 +8802,170 @@ async function withDocumentPreview(input, file) {
   return "text" in result ? { ...input, document: path, document_preview: documentExcerpt(result.text) } : { ...input, document: undefined, document_error: result.error };
 }
 
+// ../hooks/task-report.ts
+var PATROL_SYSTEM_KINDS = new Set(["findings", "digest", "due", "vpn", "outage-gap", "reminder"]);
+async function readTaskReportQueue(env, read) {
+  const stateDir = env.HERDR_META_PATROL_STATE_DIR?.trim();
+  const dir = stateDir || (env.HOME ? `${env.HOME.replace(/\/+$/, "")}/.local/state/herdr-meta-patrol` : "");
+  return dir ? read(`${dir.replace(/\/+$/, "")}/queue.jsonl`).catch(() => "") : "";
+}
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function doneTargetsTask(rawTaskId, text, taskId) {
+  if (typeof rawTaskId === "string" && rawTaskId.trim() === taskId)
+    return true;
+  const escaped = escapeRegExp(taskId);
+  return new RegExp(`^DONE\\s+(?:\\[${escaped}\\]|${escaped})(?:$|[\\s:\uFF1A\u2014\u2013)])`, "i").test(text) || new RegExp(`(?:^|\\s)task_id=${escaped}(?:$|[\\s,;)])`, "i").test(text);
+}
+function taskStatusChangedAt(task) {
+  if (typeof task.changedAt === "number" && Number.isFinite(task.changedAt))
+    return task.changedAt;
+  return task.history?.reduce((at, event) => {
+    if (!("at" in event))
+      return at;
+    if (event.kind === "detail" || event.kind === "note" || event.kind === "moved")
+      return at;
+    if (event.kind === "updated" && (event.detail === "links updated" || event.detail === "fields updated"))
+      return at;
+    return Math.max(at, event.at);
+  }, Number.NEGATIVE_INFINITY) ?? Number.NEGATIVE_INFINITY;
+}
+var isNewerReport = (prev, at, seq) => !prev || (at !== prev.at ? at > prev.at : seq >= prev.seq);
+function taskOwnerReports(tree, queue, patrolOwners = []) {
+  const latest = new Map;
+  const latestTargetedDone = new Map;
+  const idsByOwner = new Map;
+  for (const task of tree) {
+    if (!task.links?.owner)
+      continue;
+    const key = JSON.stringify([task.links.owner.agent, task.links.owner.machine]);
+    idsByOwner.set(key, [...idsByOwner.get(key) ?? [], task.id]);
+  }
+  for (const line of queue.split(`
+`))
+    try {
+      const r = JSON.parse(line);
+      if (typeof r?.from !== "string" || typeof r.text !== "string")
+        continue;
+      const from = r.from.trim();
+      const text = r.text.trim();
+      const senderKey = from.toLowerCase();
+      if (!from || !text || senderKey === "patrol" || senderKey === "meta")
+        continue;
+      const rawKind = typeof r.kind === "string" ? r.kind.trim() : "";
+      if (rawKind && PATROL_SYSTEM_KINDS.has(rawKind.toLowerCase()))
+        continue;
+      const prefix = /^(STATUS|DONE|BLOCKED)\b/i.exec(text);
+      const structured = (prefix?.[1] ?? /^(STATUS|DONE|BLOCKED)$/i.exec(rawKind)?.[1])?.toUpperCase();
+      const kind = structured ?? (!rawKind || rawKind.toLowerCase() === "message" ? "MESSAGE" : undefined);
+      const key = JSON.stringify([from, typeof r.machine === "string" ? r.machine : "local"]);
+      const seq = Number(r.seq) || 0, at = typeof r.t === "number" ? r.t * 1000 : Date.parse(r.at);
+      if (!kind || !Number.isFinite(at))
+        continue;
+      const formattedLine = structured ? prefix ? text : `${structured} ${text}` : text;
+      if (isNewerReport(latest.get(key), at, seq))
+        latest.set(key, { kind, line: formattedLine, at, seq });
+      if (kind === "DONE") {
+        for (const taskId of idsByOwner.get(key) ?? []) {
+          if (!doneTargetsTask(r.task_id, formattedLine, taskId))
+            continue;
+          const targetKey = JSON.stringify([key, taskId]);
+          if (isNewerReport(latestTargetedDone.get(targetKey), at, seq))
+            latestTargetedDone.set(targetKey, { kind: "DONE", line: formattedLine, at, seq, targetsTask: true });
+        }
+      }
+    } catch {}
+  const patrolByOwner = new Map;
+  const unreachableByMachine = new Map;
+  for (const snapshot of patrolOwners) {
+    if (snapshot.agent === "_machine" && snapshot.state === "blocked") {
+      const prev = unreachableByMachine.get(snapshot.machine);
+      if (!prev || snapshot.at >= prev.at)
+        unreachableByMachine.set(snapshot.machine, snapshot);
+      continue;
+    }
+    const key = JSON.stringify([snapshot.agent, snapshot.machine]);
+    const prev = patrolByOwner.get(key);
+    if (!prev || snapshot.at >= prev.at)
+      patrolByOwner.set(key, snapshot);
+  }
+  return Object.fromEntries(tree.flatMap((task) => {
+    if (!task.links?.owner)
+      return [];
+    const ownerKey = JSON.stringify([task.links.owner.agent, task.links.owner.machine]);
+    const targeted = latestTargetedDone.get(JSON.stringify([ownerKey, task.id]));
+    const queued = latest.get(ownerKey);
+    const queueReport = targeted && isNewerReport(queued, targeted.at, targeted.seq) ? targeted : queued;
+    const patrol = patrolByOwner.get(ownerKey);
+    const patrolDetail = patrol?.detail.trim() ?? "";
+    const patrolReport = patrol && patrolDetail ? { kind: "PATROL", line: patrolDetail, at: patrol.at, seq: 0 } : undefined;
+    const unreachable = unreachableByMachine.get(task.links.owner.machine);
+    const unreachableReport = unreachable && unreachable.detail.trim() ? { kind: "PATROL", line: unreachable.detail.trim(), at: unreachable.at, seq: 0 } : undefined;
+    const chosen = queueReport ?? patrolReport ?? unreachableReport;
+    return chosen ? [[task.id, chosen]] : [];
+  }));
+}
+var reportedStatus = (task, report) => {
+  if (!report || task.status === "done" || task.status === "dropped")
+    return task.status;
+  if (report.at < taskStatusChangedAt(task))
+    return task.status;
+  if (report.kind === "STATUS")
+    return "working";
+  if (report.kind === "BLOCKED")
+    return "waits-on-other";
+  if (report.kind === "DONE" && report.targetsTask)
+    return "done";
+  return task.status;
+};
+function taskReportText(report, hasReport, url, facts, now) {
+  const parts = hasReport ? [report ? `${report.line} \xB7 ${shortAgo(Math.max(0, now - report.at))}` : "No report yet"] : [];
+  if (url)
+    parts.push(`PR ${facts.taskPrStates[url]?.toLowerCase() ?? "state unavailable"}`, `CI ${facts.taskPrCiStates[url]?.replace("-", " ") ?? "unavailable"}`);
+  return parts.join(" \xB7 ");
+}
+function taskTreeWithReports(tree, queue, patrolOwners = []) {
+  const reports = taskOwnerReports(tree, queue, patrolOwners);
+  return tree.map((task) => {
+    const status = reportedStatus(task, reports[task.id]);
+    return status === task.status ? task : { ...task, status };
+  });
+}
+function taskReportRows(tree, queue, facts, now, patrolOwners = []) {
+  const reports = taskOwnerReports(tree, queue, patrolOwners);
+  return Object.fromEntries(tree.map((task) => {
+    const report = reports[task.id];
+    return [
+      task.id,
+      {
+        status: reportedStatus(task, report),
+        report: taskReportText(report, !!task.links?.owner || !!task.links?.pr, task.links?.pr, facts, now)
+      }
+    ];
+  }));
+}
+function taskTextFacts(session, queue, now) {
+  return { taskRows: taskReportRows(session.taskTree, queue, session, now, session.ledger?.patrolOwners ?? []) };
+}
+function taskReportPage(page, tree, queue, facts, now, preserveTaskDetail = false, patrolOwners = []) {
+  const reports = taskOwnerReports(tree, queue, patrolOwners);
+  const reportText = (id, hasOwner, url) => taskReportText(reports[id], hasOwner || !!url, url, facts, now);
+  const withReport = (row) => !row.isCompletedFold && (row.task.links?.owner || row.task.links?.pr) ? { ...row, reportLine: reportText(row.task.id, !!row.task.links?.owner, row.task.links?.pr) } : { ...row, reportLine: undefined };
+  const selected = page.selected && {
+    ...page.selected,
+    row: withReport(page.selected.row),
+    details: [
+      {
+        label: "Latest report",
+        text: reportText(page.selected.row.task.id, true, page.selected.row.task.links?.pr)
+      },
+      ...page.selected.details.filter((line) => preserveTaskDetail || line.label !== "Detail")
+    ]
+  };
+  return { ...page, rows: page.rows.map(withReport), selected };
+}
+
 // ../hooks/host-prs.ts
 var PRS_REFRESH_MS = 120000;
 var PRS_HIDDEN_REFRESH_MS = 10 * 60000;
@@ -8832,6 +8998,18 @@ function taskOwners(s) {
       add(finding.owner);
   return owners;
 }
+function startedOwners(s, queue) {
+  const keys = new Set;
+  for (const task of taskTreeWithReports(s.taskTree, queue, s.ledger.patrolOwners ?? [])) {
+    const owner = task.links?.owner;
+    if (owner && task.status !== "done" && task.status !== "dropped" && task.status !== "queued")
+      keys.add(taskOwnerKey(owner));
+  }
+  for (const finding of s.ledger.findings)
+    if (finding.kind === "progress" && !finding.sourceManaged && finding.owner)
+      keys.add(taskOwnerKey(finding.owner));
+  return keys;
+}
 async function fetchTaskOwnerFacts(host) {
   const run = host.run;
   if (!run)
@@ -8850,12 +9028,19 @@ async function fetchTaskOwnerFacts(host) {
       return [key, null];
     return [key, await taskOwnerInHerdr(owner.agent, run)];
   }));
+  const queue = await host.taskReportQueue?.() ?? "";
   await host.update((cur) => {
     const active = taskOwners(cur);
-    const facts = Object.fromEntries(Object.entries(cur.taskOwnerFacts).filter(([key]) => active.has(key)));
-    for (const [key, state] of observations)
-      if (state !== null && active.has(key))
+    const started = startedOwners(cur, queue);
+    const facts = Object.fromEntries(Object.entries(cur.taskOwnerFacts).filter(([key, fact]) => active.has(key) && (fact.state !== "gone" || started.has(key))));
+    for (const [key, state] of observations) {
+      if (state === null || !active.has(key))
+        continue;
+      if (state === "gone" && !started.has(key))
+        delete facts[key];
+      else
         facts[key] = observedTaskOwnerFact(facts[key], state, now);
+    }
     return {
       ...cur,
       taskOwnerFacts: facts,
@@ -9036,170 +9221,6 @@ async function rerunRun(host, e) {
     return null;
   return r.exitCode === TIMED_OUT_CODE ? GH_TIMED_OUT_TEXT : r.stderr.trim().split(`
 `)[0] || `gh exited with ${r.exitCode}`;
-}
-
-// ../hooks/task-report.ts
-var PATROL_SYSTEM_KINDS = new Set(["findings", "digest", "due", "vpn", "outage-gap", "reminder"]);
-async function readTaskReportQueue(env, read) {
-  const stateDir = env.HERDR_META_PATROL_STATE_DIR?.trim();
-  const dir = stateDir || (env.HOME ? `${env.HOME.replace(/\/+$/, "")}/.local/state/herdr-meta-patrol` : "");
-  return dir ? read(`${dir.replace(/\/+$/, "")}/queue.jsonl`).catch(() => "") : "";
-}
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function doneTargetsTask(rawTaskId, text, taskId) {
-  if (typeof rawTaskId === "string" && rawTaskId.trim() === taskId)
-    return true;
-  const escaped = escapeRegExp(taskId);
-  return new RegExp(`^DONE\\s+(?:\\[${escaped}\\]|${escaped})(?:$|[\\s:\uFF1A\u2014\u2013)])`, "i").test(text) || new RegExp(`(?:^|\\s)task_id=${escaped}(?:$|[\\s,;)])`, "i").test(text);
-}
-function taskStatusChangedAt(task) {
-  if (typeof task.changedAt === "number" && Number.isFinite(task.changedAt))
-    return task.changedAt;
-  return task.history?.reduce((at, event) => {
-    if (!("at" in event))
-      return at;
-    if (event.kind === "detail" || event.kind === "note" || event.kind === "moved")
-      return at;
-    if (event.kind === "updated" && (event.detail === "links updated" || event.detail === "fields updated"))
-      return at;
-    return Math.max(at, event.at);
-  }, Number.NEGATIVE_INFINITY) ?? Number.NEGATIVE_INFINITY;
-}
-var isNewerReport = (prev, at, seq) => !prev || (at !== prev.at ? at > prev.at : seq >= prev.seq);
-function taskOwnerReports(tree, queue, patrolOwners = []) {
-  const latest = new Map;
-  const latestTargetedDone = new Map;
-  const idsByOwner = new Map;
-  for (const task of tree) {
-    if (!task.links?.owner)
-      continue;
-    const key = JSON.stringify([task.links.owner.agent, task.links.owner.machine]);
-    idsByOwner.set(key, [...idsByOwner.get(key) ?? [], task.id]);
-  }
-  for (const line of queue.split(`
-`))
-    try {
-      const r = JSON.parse(line);
-      if (typeof r?.from !== "string" || typeof r.text !== "string")
-        continue;
-      const from = r.from.trim();
-      const text = r.text.trim();
-      const senderKey = from.toLowerCase();
-      if (!from || !text || senderKey === "patrol" || senderKey === "meta")
-        continue;
-      const rawKind = typeof r.kind === "string" ? r.kind.trim() : "";
-      if (rawKind && PATROL_SYSTEM_KINDS.has(rawKind.toLowerCase()))
-        continue;
-      const prefix = /^(STATUS|DONE|BLOCKED)\b/i.exec(text);
-      const structured = (prefix?.[1] ?? /^(STATUS|DONE|BLOCKED)$/i.exec(rawKind)?.[1])?.toUpperCase();
-      const kind = structured ?? (!rawKind || rawKind.toLowerCase() === "message" ? "MESSAGE" : undefined);
-      const key = JSON.stringify([from, typeof r.machine === "string" ? r.machine : "local"]);
-      const seq = Number(r.seq) || 0, at = typeof r.t === "number" ? r.t * 1000 : Date.parse(r.at);
-      if (!kind || !Number.isFinite(at))
-        continue;
-      const formattedLine = structured ? prefix ? text : `${structured} ${text}` : text;
-      if (isNewerReport(latest.get(key), at, seq))
-        latest.set(key, { kind, line: formattedLine, at, seq });
-      if (kind === "DONE") {
-        for (const taskId of idsByOwner.get(key) ?? []) {
-          if (!doneTargetsTask(r.task_id, formattedLine, taskId))
-            continue;
-          const targetKey = JSON.stringify([key, taskId]);
-          if (isNewerReport(latestTargetedDone.get(targetKey), at, seq))
-            latestTargetedDone.set(targetKey, { kind: "DONE", line: formattedLine, at, seq, targetsTask: true });
-        }
-      }
-    } catch {}
-  const patrolByOwner = new Map;
-  const unreachableByMachine = new Map;
-  for (const snapshot of patrolOwners) {
-    if (snapshot.agent === "_machine" && snapshot.state === "blocked") {
-      const prev = unreachableByMachine.get(snapshot.machine);
-      if (!prev || snapshot.at >= prev.at)
-        unreachableByMachine.set(snapshot.machine, snapshot);
-      continue;
-    }
-    const key = JSON.stringify([snapshot.agent, snapshot.machine]);
-    const prev = patrolByOwner.get(key);
-    if (!prev || snapshot.at >= prev.at)
-      patrolByOwner.set(key, snapshot);
-  }
-  return Object.fromEntries(tree.flatMap((task) => {
-    if (!task.links?.owner)
-      return [];
-    const ownerKey = JSON.stringify([task.links.owner.agent, task.links.owner.machine]);
-    const targeted = latestTargetedDone.get(JSON.stringify([ownerKey, task.id]));
-    const queued = latest.get(ownerKey);
-    const queueReport = targeted && isNewerReport(queued, targeted.at, targeted.seq) ? targeted : queued;
-    const patrol = patrolByOwner.get(ownerKey);
-    const patrolDetail = patrol?.detail.trim() ?? "";
-    const patrolReport = patrol && patrolDetail ? { kind: "PATROL", line: patrolDetail, at: patrol.at, seq: 0 } : undefined;
-    const unreachable = unreachableByMachine.get(task.links.owner.machine);
-    const unreachableReport = unreachable && unreachable.detail.trim() ? { kind: "PATROL", line: unreachable.detail.trim(), at: unreachable.at, seq: 0 } : undefined;
-    const chosen = queueReport ?? patrolReport ?? unreachableReport;
-    return chosen ? [[task.id, chosen]] : [];
-  }));
-}
-var reportedStatus = (task, report) => {
-  if (!report || task.status === "done" || task.status === "dropped")
-    return task.status;
-  if (report.at < taskStatusChangedAt(task))
-    return task.status;
-  if (report.kind === "STATUS")
-    return "working";
-  if (report.kind === "BLOCKED")
-    return "waits-on-other";
-  if (report.kind === "DONE" && report.targetsTask)
-    return "done";
-  return task.status;
-};
-function taskReportText(report, hasReport, url, facts, now) {
-  const parts = hasReport ? [report ? `${report.line} \xB7 ${shortAgo(Math.max(0, now - report.at))}` : "No report yet"] : [];
-  if (url)
-    parts.push(`PR ${facts.taskPrStates[url]?.toLowerCase() ?? "state unavailable"}`, `CI ${facts.taskPrCiStates[url]?.replace("-", " ") ?? "unavailable"}`);
-  return parts.join(" \xB7 ");
-}
-function taskTreeWithReports(tree, queue, patrolOwners = []) {
-  const reports = taskOwnerReports(tree, queue, patrolOwners);
-  return tree.map((task) => {
-    const status = reportedStatus(task, reports[task.id]);
-    return status === task.status ? task : { ...task, status };
-  });
-}
-function taskReportRows(tree, queue, facts, now, patrolOwners = []) {
-  const reports = taskOwnerReports(tree, queue, patrolOwners);
-  return Object.fromEntries(tree.map((task) => {
-    const report = reports[task.id];
-    return [
-      task.id,
-      {
-        status: reportedStatus(task, report),
-        report: taskReportText(report, !!task.links?.owner || !!task.links?.pr, task.links?.pr, facts, now)
-      }
-    ];
-  }));
-}
-function taskTextFacts(session, queue, now) {
-  return { taskRows: taskReportRows(session.taskTree, queue, session, now, session.ledger?.patrolOwners ?? []) };
-}
-function taskReportPage(page, tree, queue, facts, now, preserveTaskDetail = false, patrolOwners = []) {
-  const reports = taskOwnerReports(tree, queue, patrolOwners);
-  const reportText = (id, hasOwner, url) => taskReportText(reports[id], hasOwner || !!url, url, facts, now);
-  const withReport = (row) => !row.isCompletedFold && (row.task.links?.owner || row.task.links?.pr) ? { ...row, reportLine: reportText(row.task.id, !!row.task.links?.owner, row.task.links?.pr) } : { ...row, reportLine: undefined };
-  const selected = page.selected && {
-    ...page.selected,
-    row: withReport(page.selected.row),
-    details: [
-      {
-        label: "Latest report",
-        text: reportText(page.selected.row.task.id, true, page.selected.row.task.links?.pr)
-      },
-      ...page.selected.details.filter((line) => preserveTaskDetail || line.label !== "Detail")
-    ]
-  };
-  return { ...page, rows: page.rows.map(withReport), selected };
 }
 
 // src/panel-text.ts
@@ -15344,6 +15365,7 @@ function sessionCalls(context) {
     return {
       now: deps.now,
       run,
+      taskReportQueue: deps.taskReportQueue,
       read: () => readState(dir, id),
       update: (fn) => change(id, fn),
       exclusive: (fn) => exclusiveRun(dir, id, fn),

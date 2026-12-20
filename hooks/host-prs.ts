@@ -8,6 +8,7 @@ import { applyTaskPrFacts } from './task-facts'
 import { prStatesQuery, readPrsAnswer, taskPrCiState } from './pr-query'
 import { taskOwnerInHerdr } from './herdr'
 import { observedTaskOwnerFact, taskOwnerKey } from './task-facts'
+import { taskTreeWithReports } from './task-report'
 import { taskPrLink } from './task-tree'
 import type { Session, TaskOwner, TaskPrCiState, TaskPrState } from '../types'
 import type { SessionHost } from './session-host'
@@ -44,9 +45,25 @@ function taskOwners(s: Session): Map<string, TaskOwner> {
   return owners
 }
 
+/**
+ * Owners that have work under way, judged as the Timeline shows each task: a queued task whose owner has reported shows
+ * as working. A queued task's owner may not have started, so it is never recorded as gone.
+ */
+function startedOwners(s: Session, queue: string): Set<string> {
+  const keys = new Set<string>()
+  for (const task of taskTreeWithReports(s.taskTree, queue, s.ledger.patrolOwners ?? [])) {
+    const owner = task.links?.owner
+    if (owner && task.status !== 'done' && task.status !== 'dropped' && task.status !== 'queued')
+      keys.add(taskOwnerKey(owner))
+  }
+  for (const finding of s.ledger.findings)
+    if (finding.kind === 'progress' && !finding.sourceManaged && finding.owner) keys.add(taskOwnerKey(finding.owner))
+  return keys
+}
+
 /** Refreshes a bounded batch of local task owners, keeping unknown and failed lookups out of task facts. */
 export async function fetchTaskOwnerFacts<S extends Session>(
-  host: Pick<SessionHost<S>, 'now' | 'read' | 'update' | 'run'>,
+  host: Pick<SessionHost<S>, 'now' | 'read' | 'update' | 'run' | 'taskReportQueue'>,
 ): Promise<void> {
   const run = host.run
   if (!run) return
@@ -69,11 +86,20 @@ export async function fetchTaskOwnerFacts<S extends Session>(
       return [key, await taskOwnerInHerdr(owner.agent, run)] as const
     }),
   )
+  const queue = (await host.taskReportQueue?.()) ?? ''
   await host.update(cur => {
     const active = taskOwners(cur)
-    const facts = Object.fromEntries(Object.entries(cur.taskOwnerFacts).filter(([key]) => active.has(key)))
-    for (const [key, state] of observations)
-      if (state !== null && active.has(key)) facts[key] = observedTaskOwnerFact(facts[key], state, now)
+    const started = startedOwners(cur, queue)
+    const facts = Object.fromEntries(
+      Object.entries(cur.taskOwnerFacts).filter(
+        ([key, fact]) => active.has(key) && (fact.state !== 'gone' || started.has(key)),
+      ),
+    )
+    for (const [key, state] of observations) {
+      if (state === null || !active.has(key)) continue
+      if (state === 'gone' && !started.has(key)) delete facts[key]
+      else facts[key] = observedTaskOwnerFact(facts[key], state, now)
+    }
 
     return {
       ...cur,

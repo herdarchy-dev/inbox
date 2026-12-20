@@ -46,6 +46,20 @@ describe('taskOwnerInHerdr', () => {
       })),
     ).toBeNull()
     expect(await taskOwnerInHerdr('worker-1', async () => ({ code: 1, stdout: '', stderr: '' }))).toBeNull()
+    expect(
+      await taskOwnerInHerdr('worker-1', async () => ({
+        code: 1,
+        stdout: '',
+        stderr: JSON.stringify({ error: { code: 'agent_not_found', message: 'agent target worker-1 not found' } }),
+      })),
+    ).toBe('gone')
+    expect(
+      await taskOwnerInHerdr('worker-1', async () => ({
+        code: 1,
+        stdout: '',
+        stderr: JSON.stringify({ error: { code: 'timeout' } }),
+      })),
+    ).toBeNull()
     expect(await taskOwnerInHerdr('worker-1', async () => Promise.reject(new Error('herdr unavailable')))).toBeNull()
   })
 })

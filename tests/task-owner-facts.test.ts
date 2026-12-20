@@ -45,6 +45,11 @@ test('blocked and unreachable owners mark a working task stalled and format owne
   })
   expect(taskOwnerLabel(owner, blocked)).toBe('worker-1 · blocked')
   expect(taskOwnerLabel(remote, unreachable)).toBe('korch@gpu-box · unreachable')
+
+  const gone = { [taskOwnerKey(owner)]: { state: 'gone' as const, since: NOW - 30_000 } }
+  expect(applyTaskOwnerFacts([task()], gone).stalledSince).toEqual({ 'task-1': NOW - 30_000 })
+  expect(applyTaskOwnerFacts([task({ status: 'waits-on-other' })], gone).stalledSince).toEqual({})
+  expect(taskOwnerLabel(owner, gone)).toBe('worker-1 · gone')
 })
 
 test('a repeated non-working observation retains its start time', () => {

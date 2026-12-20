@@ -174,3 +174,29 @@ test('a patrol owner that is no longer reported does not keep markers or warning
   expect(view.feedStalledSince).toEqual({})
   expect(view.taskFactWarnings).toEqual([])
 })
+
+test('a gone owner shows on working rows only: a queued row never shows gone, and its other owner states stay', () => {
+  const since = NOW - 60_000
+  const queued = { ...task, id: 'task-2', status: 'queued' as const, links: { owner } }
+  const gone = sessionView(
+    {
+      ...emptySession(),
+      taskTree: [task, queued],
+      taskOwnerFacts: { [taskOwnerKey(owner)]: { state: 'gone', since } },
+    },
+    NOW,
+    30_000,
+  )
+  expect(gone.timeline.rows.map(row => row.ownerLabel)).toEqual(['worker-1 · gone', 'worker-1'])
+
+  const idle = sessionView(
+    {
+      ...emptySession(),
+      taskTree: [queued],
+      taskOwnerFacts: { [taskOwnerKey(owner)]: { state: 'idle', since } },
+    },
+    NOW,
+    30_000,
+  )
+  expect(idle.timeline.rows[0]?.ownerLabel).toBe('worker-1 · idle')
+})

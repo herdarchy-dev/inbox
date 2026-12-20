@@ -15,7 +15,7 @@ export type TaskOwner = {
   machine: string
 }
 
-export type TaskOwnerState = 'working' | 'idle' | 'blocked' | 'done' | 'unreachable'
+export type TaskOwnerState = 'working' | 'idle' | 'blocked' | 'done' | 'unreachable' | 'gone'
 
 /** The first time this host observed the owner in its current non-working state. */
 export type TaskOwnerFact = { state: TaskOwnerState; since: number }

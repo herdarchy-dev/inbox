@@ -767,6 +767,7 @@ function sessionHost(
   return {
     now: () => $.clock.now(),
     run: runOf(commandCalls($)),
+    taskReportQueue: () => readTaskReportQueue($),
     read: async () => {
       if (isCurrent(owner)) return upgradeSession(await read($, SESSION))
       const saved = await readSettled(saveEngine($), owner.id)

@@ -59,11 +59,18 @@ const HERDR_STATUSES: readonly HerdrStatus[] = ['idle', 'working', 'blocked', 'd
 /** What Herdr shows about an agent: what it does, and the focus its session publishes, if it runs the inbox. */
 export type HerdrAgent = { status: HerdrStatus; focus: string | null }
 
-/** The current status of a named Herdr agent, or null when the lookup fails or is unknown. */
-export async function taskOwnerInHerdr(agent: string, run: Run): Promise<Exclude<HerdrStatus, 'unknown'> | null> {
+/**
+ * The current status of a named Herdr agent, `gone` when Herdr says no such agent exists, or null when the lookup
+ * fails or is unknown.
+ */
+export async function taskOwnerInHerdr(
+  agent: string,
+  run: Run,
+): Promise<Exclude<HerdrStatus, 'unknown'> | 'gone' | null> {
   try {
     const result = await run(['herdr', 'agent', 'get', agent], { cwd: '/', timeoutMs: HERDR_TIMEOUT_MS })
-    if (result.code !== 0) return null
+    if (result.code !== 0)
+      return JSON.parse(result.stderr || result.stdout)?.error?.code === 'agent_not_found' ? 'gone' : null
     const value: unknown = JSON.parse(result.stdout)?.result?.agent?.agent_status
     return value !== 'unknown' && HERDR_STATUSES.includes(value as HerdrStatus)
       ? (value as Exclude<HerdrStatus, 'unknown'>)

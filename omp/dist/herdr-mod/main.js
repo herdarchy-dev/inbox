@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-11-28T15:29:02.809Z. 230028 characters follow.
+// Built at 2026-12-20T14:00:28.856Z. 230210 characters follow.
 
 // src/main.ts
 import { View, div as div5 } from "gpui-kit";
@@ -2787,7 +2787,7 @@ function upgradeSession(saved) {
 function sessionFields(saved, views) {
   const base = emptySession();
   const ledger = saved.ledger ? { ...base.ledger, ...upgradeLedger({ ...saved.ledger, items: saved.ledger.items ?? [] }) } : base.ledger;
-  const taskOwnerFacts = Object.fromEntries(Object.entries(saved.taskOwnerFacts ?? {}).filter((entry) => entry[0].length <= 256 && !!entry[1] && typeof entry[1] === "object" && ["working", "idle", "blocked", "done", "unreachable"].includes(entry[1].state) && Number.isFinite(entry[1].since) && entry[1].since >= 0).slice(-200));
+  const taskOwnerFacts = Object.fromEntries(Object.entries(saved.taskOwnerFacts ?? {}).filter((entry) => entry[0].length <= 256 && !!entry[1] && typeof entry[1] === "object" && ["working", "idle", "blocked", "done", "unreachable", "gone"].includes(entry[1].state) && Number.isFinite(entry[1].since) && entry[1].since >= 0).slice(-200));
   const taskTree = Array.isArray(saved.taskTree) ? saved.taskTree : taskTreeFromStatus(ledger.overview);
   return {
     ledger,
@@ -3554,7 +3554,7 @@ function taskOwnerLabel(owner, facts) {
   return state ? `${who} · ${state}` : who;
 }
 function isOwnerStalled(state) {
-  return state === "blocked" || state === "unreachable";
+  return state === "blocked" || state === "unreachable" || state === "gone";
 }
 function applyTaskOwnerFacts(tree, facts) {
   const stalledSince = {};
@@ -3714,7 +3714,9 @@ function timelineData(tree, segments, stalledSince, warnings, now, taskStatusMis
       const taskSegments = weightedTaskProgressSegments(tree, stalled, task.id);
       const progress = percent(taskSegments.total > 0 ? taskSegments.done / taskSegments.total : 0);
       const completedUnits = completedLeaves(tree, task.id);
-      const ownerLabel = taskOwnerLabel(task.links?.owner, ownerFacts);
+      const owner = task.links?.owner;
+      const hideGone = task.status === "queued" && owner && ownerFacts[taskOwnerKey(owner)]?.state === "gone";
+      const ownerLabel = taskOwnerLabel(owner, hideGone ? {} : ownerFacts);
       rows.push({
         task: timelineTask(task, now),
         depth,
