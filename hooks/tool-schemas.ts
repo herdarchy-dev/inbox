@@ -61,6 +61,11 @@ export const RECORD_SCHEMA = {
       type: 'string',
       description: 'For a Markdown report the user should read in the inbox: its absolute local file path.',
     },
+    replaces: {
+      type: 'string',
+      description:
+        'For a replacement question: the close id of the earlier question whose reply and close reason it carries.',
+    },
   },
   required: ['kind'],
 }
@@ -76,7 +81,13 @@ export const CLOSE_SCHEMA = {
     },
     reason: {
       type: 'string',
-      description: 'Otherwise, why it is closed, in at most 8 words, such as "no longer applies: Inbox kept".',
+      description:
+        "Why this question is closed or what changed, in at most 8 words. Give it even when you also give the user's answer.",
+    },
+    reply: {
+      type: 'string',
+      description:
+        "When this question responds to the user's latest message, quote their exact words about it. Omit when the message is unrelated.",
     },
   },
   required: ['id'],

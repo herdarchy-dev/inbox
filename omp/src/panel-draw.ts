@@ -316,6 +316,9 @@ export function drawLine(line: Line, isSelected: boolean, d: Draw): string[] {
   }
   const pad = line.depth * 2
   const out: string[] = []
+  const indent = (line.lead === null ? UNLED_INDENT : INDENT) + pad
+  if (line.row?.replacementLine)
+    out.push(...indentedLinks(line.row.replacementLine, indent, width, Infinity, s.dim, s.link))
   const status = line.status
     ? `${line.status.separator ?? '  '}${line.status.tone ? s.tone(line.status.tone, line.status.text) : s.dim(line.status.text)}${s.dim(line.status.rest)}`
     : ''
@@ -350,7 +353,6 @@ export function drawLine(line: Line, isSelected: boolean, d: Draw): string[] {
         : shownTitle
   out.push(spread(fit(`${head}${title}${status}${after}`, besideAge), `${age} `, width))
   if (line.settled || isShut(line, ui)) return out
-  const indent = (line.lead === null ? UNLED_INDENT : INDENT) + pad
   const contextLine = isSelected ? line.row?.contextLine : null
   if (contextLine) out.push(...indentedLinks(contextLine, indent, width, Infinity, s.dim, s.link))
   // A next build draws the Status, so only it names the subject an ask holds up.

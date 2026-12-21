@@ -26,6 +26,7 @@ const MESSAGE_TYPE = 'inbox'
 type State = {
   shown: Partial<Ledger>
   ledger: Partial<Ledger>
+  personReply: string
   lastActions: Record<string, LastAction>
   tools: CaseTools | null
 }
@@ -44,7 +45,7 @@ const isGuided = process.env.INBOX_EVAL_NO_GUIDANCE !== '1'
 const state: State = JSON.parse(readFileSync(statePath, 'utf8'))
 const shown = { ...EMPTY, ...state.shown } as Ledger
 let ledger = { ...EMPTY, ...state.ledger } as Ledger
-const presses = { lastActions: state.lastActions, turnStartedAt: Date.now() }
+const presses = { lastActions: state.lastActions, turnStartedAt: Date.now(), personReply: state.personReply }
 const offered = probeTools(OMP, state.tools)
 
 /**

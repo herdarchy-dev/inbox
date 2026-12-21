@@ -111,6 +111,7 @@ function sandbox(c: Case, agent: Agent) {
       isGuided,
       shown: c.ledger ?? {},
       ledger: c.toolLedger ?? c.ledger ?? {},
+      personReply: c.prompt,
       lastActions: c.lastActions ?? {},
       tools: c.tools ?? null,
     }),

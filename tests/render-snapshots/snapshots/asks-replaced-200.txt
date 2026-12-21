@@ -1,0 +1,45 @@
+                                                                                       ✕
+ ▄▄▄▄▄▄▄▄▄▄ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ▄▄▄▄▄▄▄
+   Asks 1     Timeline 0     PRs
+─▀▀▀▀▀▀▀▀▀▀─▀▀▀▀▀▀▀▀▀▀▀▀▀▀─▀▀▀▀▀▀▀───────────────────────────────────────────────────────
+
+   Questions · 1
+   │
+   │
+   └─ Previous question: Why does this file open here?
+      Your words on the previous question → What changed
+      "What is this? I still need the reason." (2m ago) → Explained why the file opens
+      this way.
+      Snapshot question: should this file open in the editor?                        1m
+      This question continues the earlier explanation.
+
+      The report and question are invented test data.
+
+      Keep the labels: Preserves the invented labels for this example.
+      Shorten the labels: No effect given
+
+      a: Keep the labels (recommended)  b: Shorten the labels
+      t: Reply  e: Explain  x: Dismiss
+
+
+
+   Tasks
+   │
+   └─   No open tasks
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Help                                                                          v0.4.0

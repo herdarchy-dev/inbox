@@ -173,6 +173,7 @@ export const CODEX_SUPPORT: ClientSupport['support'] = {
   'option-links': { kind: 'full' },
   'item-document': { kind: 'full' },
   'document-preview': { kind: 'full' },
+  'replaced-question-context': { kind: 'full' },
   'record-link-guard': { kind: 'full' },
   'task-pr-facts': { kind: 'full' },
   'task-owner-facts': { kind: 'full' },

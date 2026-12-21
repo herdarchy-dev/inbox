@@ -138,7 +138,11 @@ export function recorded<S extends Session>(
   now: number,
   fields: ToolFields,
 ): { state: S } & Omit<ToolAnswer, 'ledger'> {
-  const presses = { lastActions: s.lastActions, turnStartedAt: s.presence.turnStartedAt }
+  const presses = {
+    lastActions: s.lastActions,
+    turnStartedAt: s.presence.turnStartedAt,
+    personReply: s.turn.person,
+  }
   const r = toolAnswer(host, s.ledger, tool, args, now, presses, fields, s.taskTree)
   const ledger = withOrderStatuses(r.ledger, s.prViews.views)
   const taskTree = r.taskTree ?? s.taskTree

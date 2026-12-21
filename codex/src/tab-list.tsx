@@ -165,6 +165,7 @@ export function ListRow({
   const isSideSplit = closed !== null && (closed.side !== drawn.side || closed.sideLabel !== drawn.sideLabel)
   const lineContents = (form: LineForm, only = '') => (
     <>
+      {row.replacement ? <span class="replacement-line">{inlineHtml(row.replacement)}</span> : null}
       <span class="text">
         {row.lead ? (
           <>

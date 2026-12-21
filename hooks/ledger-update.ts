@@ -274,6 +274,7 @@ export function addAgentItem(
     | 'detail'
     | 'document'
     | 'documentPreview'
+    | 'replaced'
   >,
   now: number,
 ): AgentItemResult {

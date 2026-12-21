@@ -197,6 +197,14 @@ function rowEl(r: RowBlock, p: Paint): Element {
     .when(r.isSelectable && !r.isSelected && !isLeaving, e =>
       e.hover(s => s.bg(t.hover)).on_click((_e, cx) => p.select(r.id, cx)),
     )
+    .children(
+      (r.beforeTitle ?? []).map(text =>
+        h_flex()
+          .items_start()
+          .child(div().w(MARK_W))
+          .child(div().flex_1().min_w(0).text_color(t.muted).whitespace_normal().child(text)),
+      ),
+    )
     .child(line)
     .children(lines.map(l => bodyLineEl(l, t)))
     .when(r.buttons.length > 0, e => e.child(buttonsEl(r.buttons, p, MARK_W, isLeaving)))
