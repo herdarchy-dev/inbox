@@ -114,8 +114,8 @@ export function panePrRows(
     const replyText = t.reply ? `@${t.reply.author}: ${readableComment(t.reply.body)}` : ''
     const clippedComment = (lines: number, width: number) => {
       if (lines < 1) return null
-      const restLines = terminalTextLines(rest, width).length
-      const replyLines = terminalTextLines(replyText, width).length
+      const restLines = terminalTextLines(rest, width, Infinity, false).length
+      const replyLines = terminalTextLines(replyText, width, Infinity, false).length
       const rawTextLines = lineCount(rest, width) + 1 + lineCount(replyText, width)
       if (rawTextLines <= lines && restLines + 1 + replyLines <= lines) return comment
       const restShown = Math.min(restLines, lines - 1)
@@ -124,11 +124,11 @@ export function panePrRows(
       return (
         <Box flexDirection="column">
           {rest && restShown > 0 ? (
-            <Text wrap="wrap">{terminalText(terminalTextLines(rest, width, restShown))}</Text>
+            <Text wrap="wrap">{terminalText(terminalTextLines(rest, width, restShown, false))}</Text>
           ) : null}
           {where}
           {replyShown > 0 ? (
-            <Text wrap="wrap">{terminalText(terminalTextLines(replyText, width, replyShown))}</Text>
+            <Text wrap="wrap">{terminalText(terminalTextLines(replyText, width, replyShown, false))}</Text>
           ) : null}
         </Box>
       )

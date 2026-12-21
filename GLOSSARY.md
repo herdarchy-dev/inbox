@@ -17,6 +17,9 @@ _Avoid_: Needs you, waiting
 Something the agent asked that only the person can answer.
 _Avoid_: decide, decision
 
+**Replaced question**:
+A new question that keeps the earlier question, the person's reply and when they sent it, and what the agent changed after answering.
+
 **Context**:
 Why the agent asked a question, in at most 20 words, from the `context` the
 agent gave when it recorded the question. The question's row draws it first

@@ -25,13 +25,13 @@ export function closeByAgent(
   host: Host,
   ledger: Ledger,
   id: string,
-  how: { answer: string } | { reason: string },
+  how: { answer: string; reason?: string } | { reason: string },
   now: number,
 ): { ledger: Ledger; closed: { item: Item } | { finding: Finding } | null } {
   const closing: Closing =
     'answer' in how
-      ? { how: 'answered', outcome: how.answer }
-      : { how: 'claude', outcome: `closed by ${host.agent}: ${how.reason}` }
+      ? { how: 'answered', outcome: how.answer, ...(how.reason ? { closeReason: how.reason } : {}) }
+      : { how: 'claude', outcome: `closed by ${host.agent}: ${how.reason}`, closeReason: how.reason }
   const item = ledger.items.find(i => i.id === id)
   if (item?.sourceManaged) return { ledger, closed: null }
   if (item) return { ledger: closeItem(ledger, id, closing, now), closed: { item } }
@@ -42,7 +42,7 @@ export function closeByAgent(
   return { ledger, closed: null }
 }
 
-type Closing = Pick<Closed, 'how' | 'outcome'>
+type Closing = Pick<Closed, 'how' | 'outcome' | 'closeReason'>
 
 export function closeItem(ledger: Ledger, id: string, closing: Closing, now: number): Ledger {
   if (ledger.items.some(i => i.id === id && i.sourceManaged)) return ledger

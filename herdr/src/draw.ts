@@ -174,6 +174,7 @@ function rowBlock(row: RowView, ui: LookUi, selected: string | null, screen: Loo
     depth: 0,
     mark: markOf(rowResultMark(row)),
     title: rowTitle(row, LOOK),
+    ...(row.replacementLine ? { beforeTitle: row.replacementLine.split('\n') } : {}),
     age: row.at === null ? null : shortAgo(screen.now - row.at),
     feedback: text && f ? { text, tone: toneOfFeedback(f), source: f } : null,
     settled: isSettled

@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-20T16:54:42.974Z. 230384 characters follow.
+// Built at 2026-12-21T03:12:39.885Z. 231356 characters follow.
 
 // src/main.ts
 import { View, div as div5 } from "gpui-kit";
@@ -292,6 +292,9 @@ function parseInline(text, outer = {}) {
 function linkLabel(text) {
   return parseInline(text).map((span) => span.text).join("");
 }
+var URL_CHARS = "A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%";
+var URL_THEN_WIDE = new RegExp(`(https?://[${URL_CHARS}]+)(?=[^\\s\\x00-\\x7f])`, "g");
+var BARE_URL_END = new RegExp(`https?://[${URL_CHARS}]+$`);
 
 // ../hooks/ask-match.ts
 var MAX_UNRECORDED_DECISIONS = 12;
@@ -2006,6 +2009,18 @@ function questionContextOf(item) {
   const context = item?.context;
   return context?.trim() ? context : NO_BACKGROUND_GIVEN;
 }
+function replacementLineOf(item, now = 0) {
+  const replaced = item?.replaced;
+  if (!replaced)
+    return null;
+  const replies = replaced.replies.map((reply) => `"${clipLabel(reply.text, 120)}" (${ago(Math.max(0, now - reply.at))})`).join(" / ");
+  return [
+    `Previous question: ${clipLabel(replaced.ask, 100)}`,
+    "Your words on the previous question → What changed",
+    `${replies} → ${clipLabel(replaced.change, 120)}`
+  ].join(`
+`);
+}
 function contextLineOf(type, item) {
   return type === "question" ? item?.context || null : null;
 }
@@ -3441,7 +3456,8 @@ function inboxView({
       holdsUpLine: held.length > 0 ? `${HOLDS_UP_TEXT} ${held.join(", ")}` : null,
       recLine: state.is === "open" ? recLineOf(row.item) : null,
       contextLine: state.is === "open" ? contextLineOf(row.type, row.item) : null,
-      contextDisplayLine: contextDisplayLineOf(row.type, row.item)
+      contextDisplayLine: contextDisplayLineOf(row.type, row.item),
+      replacementLine: replacementLineOf(row.item, now)
     };
   };
   const itemRow = (item) => {
@@ -4380,6 +4396,8 @@ function rowBlock(row, ui, selected, screen) {
     depth: 0,
     mark: markOf3(rowResultMark(row)),
     title: rowTitle(row, LOOK2),
+    ...row.replacementLine ? { beforeTitle: row.replacementLine.split(`
+`) } : {},
     age: row.at === null ? null : shortAgo(screen.now - row.at),
     feedback: text && f ? { text, tone: toneOfFeedback(f), source: f } : null,
     settled: isSettled ? { label: settledLabel(state.label, state.delivery, state.reply), tone: settledTone(state) } : null,
@@ -4988,7 +5006,7 @@ function rowEl(r, p) {
   ];
   const opacity = opacityOf(r, p);
   const isLeaving = p.motion.get(r.id)?.state === "leaving";
-  return v_flex2().id(`row ${r.id}`).pl(EDGE + r.depth * NEST).pr(EDGE).py(ROW_PAD_PT).when(opacity !== null, (e) => e.opacity(opacity ?? 1).transition("opacity", { duration: isLeaving ? EXIT_MS : ENTER_MS, easing: "ease-out" })).when(r.isSelected, (e) => e.bg(t.selected)).when(r.isSelectable && !r.isSelected && !isLeaving, (e) => e.hover((s) => s.bg(t.hover)).on_click((_e, cx) => p.select(r.id, cx))).child(line).children(lines.map((l) => bodyLineEl(l, t))).when(r.buttons.length > 0, (e) => e.child(buttonsEl(r.buttons, p, MARK_W, isLeaving))).when(r.field !== null, (e) => e.child(r.field ? fieldEl(r.field, p, MARK_W, isLeaving).pt(CONTROL_GAP) : div3())).when(feedbackUnder !== null, (e) => e.child(feedbackUnder ? bodyLineEl(feedbackUnder, t) : div3()));
+  return v_flex2().id(`row ${r.id}`).pl(EDGE + r.depth * NEST).pr(EDGE).py(ROW_PAD_PT).when(opacity !== null, (e) => e.opacity(opacity ?? 1).transition("opacity", { duration: isLeaving ? EXIT_MS : ENTER_MS, easing: "ease-out" })).when(r.isSelected, (e) => e.bg(t.selected)).when(r.isSelectable && !r.isSelected && !isLeaving, (e) => e.hover((s) => s.bg(t.hover)).on_click((_e, cx) => p.select(r.id, cx))).children((r.beforeTitle ?? []).map((text) => h_flex2().items_start().child(div3().w(MARK_W)).child(div3().flex_1().min_w(0).text_color(t.muted).whitespace_normal().child(text)))).child(line).children(lines.map((l) => bodyLineEl(l, t))).when(r.buttons.length > 0, (e) => e.child(buttonsEl(r.buttons, p, MARK_W, isLeaving))).when(r.field !== null, (e) => e.child(r.field ? fieldEl(r.field, p, MARK_W, isLeaving).pt(CONTROL_GAP) : div3())).when(feedbackUnder !== null, (e) => e.child(feedbackUnder ? bodyLineEl(feedbackUnder, t) : div3()));
 }
 var statusPartEl = (text) => div3().min_w(0).max_w_full().whitespace_normal().child(text);
 function statusEl(s, p) {

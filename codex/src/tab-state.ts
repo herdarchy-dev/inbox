@@ -49,6 +49,8 @@ export type Row = {
   recLine?: string
   /** Why the agent asked, which the row draws first under its title while it is open. */
   context?: string
+  /** The previous question's words and what changed, shown before a replacement question. */
+  replacement?: string
   age?: string
   body?: JSX.Element | null
   keys: Key[]

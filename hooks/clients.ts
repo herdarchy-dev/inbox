@@ -85,6 +85,7 @@ export type FeatureId =
   | 'option-links'
   | 'item-document'
   | 'document-preview'
+  | 'replaced-question-context'
   | 'record-link-guard'
   | 'task-pr-facts'
   | 'task-owner-facts'

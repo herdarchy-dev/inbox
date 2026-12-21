@@ -39,7 +39,11 @@ export function isAgentTool(name: string): name is AgentTool {
 }
 
 /** Latest row actions and the main turn's start, if known. */
-type Presses = { lastActions: Record<string, LastAction>; turnStartedAt: number | null }
+type Presses = {
+  lastActions: Record<string, LastAction>
+  turnStartedAt: number | null
+  personReply?: string | null
+}
 
 /** Answers a tool call using the fields that agent has. */
 export function toolAnswer(
@@ -77,6 +81,7 @@ const MAX_OPTION = 60
 const MAX_OPTIONS = 8
 const MAX_STEPS = 3
 const MAX_REASON = 120
+const MAX_OWNER_REPLY = 2000
 
 /** A text field as the agent sent it, trimmed, before any cut. */
 function raw(value: unknown): string {
@@ -168,6 +173,21 @@ export function recordItem(
   const documentError = cut(input.document_error, 160)
   const documentNote = documentError ? ` The Markdown report was not attached: ${documentError}` : ''
   const kind: Item['kind'] = input.kind
+  const replacesId = cut(input.replaces, 80).replace(/^\[|\]$/g, '')
+  let replaced: Item['replaced']
+  if (replacesId) {
+    if (kind !== 'question') return unchanged(ledger, 'Not recorded: replaces is only for a continuing question.')
+    const previous = ledger.closed.findLast(c => c.id === replacesId)
+    if (previous?.kind !== 'question' || !previous.item || !previous.item.replies?.length)
+      return unchanged(ledger, 'Not recorded: replaces must name a closed question with a saved reply.')
+    const change = previous.closeReason?.trim() || previous.outcome.replace(/^closed by [^:]+:\s*/i, '').trim()
+    replaced = {
+      ask: previous.ask,
+      replies: previous.item.replies,
+      change: change || previous.outcome,
+      closedAt: previous.at,
+    }
+  }
   const entry = {
     kind,
     ask,
@@ -178,6 +198,7 @@ export function recordItem(
     ...(recReason ? { recReason } : {}),
     ...(detail ? { detail } : {}),
     ...(document ? { document, documentPreview } : {}),
+    ...(replaced ? { replaced } : {}),
   }
   const r = addAgentItem(ledger, entry, now)
   if (r.is === 'source-managed')
@@ -223,7 +244,8 @@ export function recordItem(
       before.documentPreview === after.documentPreview &&
       before.isDesignChoice === after.isDesignChoice &&
       JSON.stringify(before.context) === JSON.stringify(after.context) &&
-      JSON.stringify(before.optionDescriptions) === JSON.stringify(after.optionDescriptions)
+      JSON.stringify(before.optionDescriptions) === JSON.stringify(after.optionDescriptions) &&
+      JSON.stringify(before.replaced) === JSON.stringify(after.replaced)
 
     return unchanged(
       recorded,
@@ -306,7 +328,8 @@ export function recordClose(
   const id = cut(input.id, 80).replace(/^\[|\]$/g, '')
   const answer = cut(input.answer, 80)
   const reason = cut(input.reason, 80)
-  if (id === '' || (answer === '' && reason === ''))
+  const quotedReply = cut(input.reply, MAX_OWNER_REPLY)
+  if (id === '' || (answer === '' && reason === '' && !quotedReply))
     return unchanged(ledger, "Not closed: give the id, and the user's answer or a reason.")
   if (answer === '' && isRecordedAfterCompare(ledger, id, presses))
     return unchanged(ledger, 'Not closed: your record updated this question, and it stays open for the user.')
@@ -321,11 +344,30 @@ export function recordClose(
     ledger.findings.some(finding => finding.id === id && finding.sourceManaged)
   )
     return unchanged(ledger, 'Not closed: this row is owned by the active-items source. Update that source instead.')
-  const r = closeByAgent(host, ledger, id, answer ? { answer } : { reason }, now)
+  const latestMessage = presses.personReply?.trim() ?? ''
+  const normalizeReply = (text: string) => text.trim().replace(/\s+/g, ' ')
+  if (quotedReply) {
+    if (item?.kind !== 'question') return unchanged(ledger, 'Not closed: reply is only for a question.')
+    if (!reason) return unchanged(ledger, 'Not closed: give a short reason for what changed when saving a reply.')
+    if (!latestMessage || !normalizeReply(latestMessage).includes(normalizeReply(quotedReply)))
+      return unchanged(ledger, "Not closed: reply must quote the user's latest message exactly.")
+  }
+  const replyAt = presses.turnStartedAt ?? now
+  const withReply = quotedReply
+    ? {
+        ...ledger,
+        items: ledger.items.map(candidate =>
+          candidate.id === id
+            ? { ...candidate, replies: [...(candidate.replies ?? []), { text: quotedReply, at: replyAt }] }
+            : candidate,
+        ),
+      }
+    : ledger
+  const r = closeByAgent(host, withReply, id, answer ? { answer, ...(reason ? { reason } : {}) } : { reason }, now)
   if (r.closed && 'item' in r.closed)
     return {
       ledger: r.ledger,
-      result: `Closed. The user sees it in ${host.surface} with its outcome. ${NAME_BY_CONTENT}`,
+      result: `Closed. The user sees it in ${host.surface} with its outcome. ${quotedReply ? `If you record a continuing question, pass replaces: ${id} on that record call. ` : ''}${NAME_BY_CONTENT}`,
       personLine: `Closed: ${r.closed.item.ask}`,
     }
   if (r.closed)

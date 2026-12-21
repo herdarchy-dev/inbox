@@ -18,11 +18,13 @@ declare module 'claude-code' {
       design_choice?: boolean
       detail?: string
       document?: string
+      replaces?: string
     }
     mcp__inbox__close: {
       id: string
       answer?: string
       reason?: string
+      reply?: string
     }
     mcp__inbox__order_prs: {
       repo?: string

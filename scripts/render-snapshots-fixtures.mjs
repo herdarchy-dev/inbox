@@ -88,6 +88,18 @@ const noBackground = {
   detail: undefined,
 }
 const withContext = { ...question, detail: undefined }
+const replacedQuestion = {
+  ...question,
+  id: 'snapshot-replaced-question',
+  ask: 'Snapshot question: should this file open in the editor?',
+  context: 'This question continues the earlier explanation.',
+  replaced: {
+    ask: 'Why does this file open here?',
+    replies: [{ text: 'What is this? I still need the reason.', at: NOW - 2 * 60_000 }],
+    change: 'Explained why the file opens this way.',
+    closedAt: NOW - 60_000,
+  },
+}
 const reportQuestion = empty => ({
   ...question,
   id: empty ? 'snapshot-empty-report' : 'snapshot-report-question',
@@ -146,6 +158,8 @@ export function fixtureState(fixture, view) {
   const data = state.ledger
   if (fixture === 'asks-japanese') {
     Object.assign(data, { items: [japaneseQuestion], updates: 1, turn: 1, batchTurn: 1, nextId: 2 })
+  } else if (fixture === 'asks-replaced') {
+    Object.assign(data, { items: [replacedQuestion], updates: 1, turn: 2, batchTurn: 2, nextId: 2 })
   } else if (fixture === 'base-busy' || fixture === 'fold-done' || fixture === 'asks-busy') {
     Object.assign(data, {
       items: fixture === 'asks-busy' ? [noBackground, withContext] : [question],
@@ -214,6 +228,15 @@ registry.push(
     width,
     ...(width === 87 ? { terminalWidth: 196 } : {}),
     file: `timeline-detail-layout-${width}.txt`,
+  })),
+)
+registry.push(
+  ...widths.map(width => ({
+    view: 'asks',
+    scenario: 'replaced',
+    fixture: 'asks-replaced',
+    width,
+    file: `asks-replaced-${width}.txt`,
   })),
 )
 registry.push(

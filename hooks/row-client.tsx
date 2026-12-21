@@ -6,6 +6,8 @@ export type RowProps = {
   before: string
   /** Already fitted to the lines the row shows. */
   title: string
+  /** The previous question's words and what changed, shown before a replacement question. */
+  replacement: string
   after: string
   /** A muted line under the title and `after`, or empty for none. */
   context: string
@@ -81,6 +83,10 @@ const Row: ClientModule<RowProps, State> = (props, surface) => {
   const textCells = columns - FRAME_CELLS - props.markCells - props.sideCells
   const perLine = Math.floor(textCells * props.charsPerCell)
   const after = clipAtSpace(props.after, perLine)
+  const replacement = props.replacement
+    .split('\n')
+    .filter(Boolean)
+    .map(line => clipAtSpace(line, perLine))
   const context = clipAtSpace(props.context, perLine)
   const note = clipAtSpace(props.note, perLine - (props.noteMark ? props.noteMark.text.length + 1 : 0))
   const recNote = clipAtSpace(props.recNote, perLine)
@@ -108,6 +114,7 @@ const Row: ClientModule<RowProps, State> = (props, surface) => {
         flexShrink: 1,
         flexGrow: 1,
         children: [
+          ...replacement.map(line => Text({ wrap: 'truncate-end', ...colored(props.colors.muted), children: line })),
           Text({
             wrap: 'wrap',
             ...colored(null),

@@ -21,6 +21,7 @@ import {
   outcomeLabel,
   closedMark,
   recLineOf,
+  replacementLineOf,
 } from './rows'
 import type { RowView, ClosedDelivery, ResultMark, RowState } from './rows'
 import { doneLabel, feedbackOf, fixLabel, feedbackIn, pressUnderWaySince, pressFeedbackIn } from './feedback'
@@ -257,6 +258,7 @@ export function inboxView({
       | 'recLine'
       | 'contextLine'
       | 'contextDisplayLine'
+      | 'replacementLine'
       | 'document'
       | 'documentPreview'
     >,
@@ -288,6 +290,7 @@ export function inboxView({
       recLine: state.is === 'open' ? recLineOf(row.item) : null,
       contextLine: state.is === 'open' ? contextLineOf(row.type, row.item) : null,
       contextDisplayLine: contextDisplayLineOf(row.type, row.item),
+      replacementLine: replacementLineOf(row.item, now),
     }
   }
   const itemRow = (item: Item): RowView => {

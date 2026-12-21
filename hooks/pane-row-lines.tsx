@@ -244,6 +244,13 @@ export function paneRowLines({
 
     return (
       <Box flexDirection="column">
+        {row.view?.replacementLine?.split('\n').map((text, index) => (
+          <Box key={`replacement-${row.id}-${index}`} paddingLeft={line.before?.length ?? 0}>
+            <Text wrap="truncate-end" color={pal.muted}>
+              {clipLabel(text, Math.max(12, width))}
+            </Text>
+          </Box>
+        ))}
         <Box flexDirection="row">
           {line.before ? (
             <Box flexShrink={0}>
@@ -335,6 +342,7 @@ export function paneRowLines({
       sideCells: DESKTOP_SIDE_CELLS,
       before,
       title: linkLabel(titleSpans.map(s => s.text).join('')),
+      replacement: row.view?.replacementLine ?? '',
       after: linkLabel(f?.isAfterTitle ? f.text : (row.line?.after ?? '').replace(LEADING_DOT, '').trim()),
       note: holdsUpLineOf(row.view) ?? '',
       noteMark: holdsUpLineOf(row.view) ? { text: HELD_MARK.mark, color: pal.mark[HELD_MARK.tone] } : null,
