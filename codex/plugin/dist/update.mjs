@@ -2761,7 +2761,7 @@ function sessionFields(saved, views) {
   const ledger = saved.ledger ? { ...base.ledger, ...upgradeLedger({ ...saved.ledger, items: saved.ledger.items ?? [] }) } : base.ledger;
   const taskOwnerFacts = Object.fromEntries(
     Object.entries(saved.taskOwnerFacts ?? {}).filter(
-      (entry) => entry[0].length <= 256 && !!entry[1] && typeof entry[1] === "object" && ["working", "idle", "blocked", "done", "unreachable"].includes(
+      (entry) => entry[0].length <= 256 && !!entry[1] && typeof entry[1] === "object" && ["working", "idle", "blocked", "done", "unreachable", "gone"].includes(
         entry[1].state
       ) && Number.isFinite(entry[1].since) && entry[1].since >= 0
     ).slice(-200)
@@ -3630,7 +3630,7 @@ function taskOwnerLabel(owner, facts) {
   return state ? `${who} \xB7 ${state}` : who;
 }
 function isOwnerStalled(state) {
-  return state === "blocked" || state === "unreachable";
+  return state === "blocked" || state === "unreachable" || state === "gone";
 }
 function applyTaskOwnerFacts(tree, facts) {
   const stalledSince = {};
@@ -3773,7 +3773,9 @@ function timelineData(tree, segments, stalledSince, warnings, now, taskStatusMis
       const taskSegments = weightedTaskProgressSegments(tree, stalled, task.id);
       const progress = percent(taskSegments.total > 0 ? taskSegments.done / taskSegments.total : 0);
       const completedUnits = completedLeaves(tree, task.id);
-      const ownerLabel = taskOwnerLabel(task.links?.owner, ownerFacts);
+      const owner = task.links?.owner;
+      const hideGone = task.status === "queued" && owner && ownerFacts[taskOwnerKey(owner)]?.state === "gone";
+      const ownerLabel = taskOwnerLabel(owner, hideGone ? {} : ownerFacts);
       rows.push({
         task: timelineTask(task, now),
         depth,

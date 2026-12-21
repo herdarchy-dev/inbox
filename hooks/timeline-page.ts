@@ -10,7 +10,7 @@ import type {
 } from '../types'
 import { prMarkId } from './pr-rows'
 import { shortAgo } from './rows'
-import { taskOwnerLabel } from './task-facts'
+import { taskOwnerKey, taskOwnerLabel } from './task-facts'
 import { weightedTaskProgressSegments } from './task-tree'
 import type { PrAction } from './pr-press'
 import type { ActionView } from './rows'
@@ -263,7 +263,10 @@ export function timelineData(
       const taskSegments = weightedTaskProgressSegments(tree, stalled, task.id)
       const progress = percent(taskSegments.total > 0 ? taskSegments.done / taskSegments.total : 0)
       const completedUnits = completedLeaves(tree, task.id)
-      const ownerLabel = taskOwnerLabel(task.links?.owner, ownerFacts)
+      // A queued task's owner may not have started, so a missing agent is not shown as gone there.
+      const owner = task.links?.owner
+      const hideGone = task.status === 'queued' && owner && ownerFacts[taskOwnerKey(owner)]?.state === 'gone'
+      const ownerLabel = taskOwnerLabel(owner, hideGone ? {} : ownerFacts)
       rows.push({
         task: timelineTask(task, now),
         depth,

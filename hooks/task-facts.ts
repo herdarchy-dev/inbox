@@ -36,9 +36,9 @@ export function observedTaskOwnerFact(
   return { state, since }
 }
 
-/** Only blocked or unreachable owners indicate a stalled working task; idle and done are normal settled states. */
+/** Only blocked, unreachable or gone owners indicate a stalled working task; idle and done are normal settled states. */
 export function isOwnerStalled(state: TaskOwnerState): boolean {
-  return state === 'blocked' || state === 'unreachable'
+  return state === 'blocked' || state === 'unreachable' || state === 'gone'
 }
 
 /** Derives stalled markers and state segments without changing task status. */

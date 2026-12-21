@@ -97,6 +97,8 @@ export type SessionHost<S extends Session> = {
   update(change: (s: S) => S | Promise<S>): Promise<S>
   /** Runs a bounded read-only command through the host's process runner. */
   run?: Run
+  /** Reads the task owners' report queue, which the Timeline uses to show a task as started. Absent: no reports. */
+  taskReportQueue?(): Promise<string>
   /** Runs `fn` unless another run holds the session's per-reply update. */
   exclusive<T>(fn: () => Promise<T>): Promise<Exclusive<T>>
   /** Calls the inbox model, once for the ledger and once for the Status. Null when a call fails. */

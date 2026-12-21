@@ -75,6 +75,7 @@ export function makeSessionHost(
     return {
       ...codexStore(dir, id, now, deps.onWrite),
       run: deps.exec,
+      taskReportQueue: deps.taskReportQueue,
       readPersonInstructions: () => readInboxInstructions(process.env),
       prepare: async s => {
         preparedCli = s.cliPath ?? (await deps.fallbackCli())
