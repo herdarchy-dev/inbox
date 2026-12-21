@@ -1,7 +1,7 @@
 import { desktopLines, desktopTextPt } from './desktop-metrics'
 import { cellWidth, cutForEllipsis } from './text'
 import { DOT } from './rows'
-import { parseInline, type Span } from './inline'
+import { breakAfterLinks, breakAfterUrls, parseInline, type Span } from './inline'
 import { wrapText } from './line-wrap'
 
 /**
@@ -77,9 +77,12 @@ export type TerminalSpan = Span & {
   isUnbroken?: true
 }
 
-export function terminalTextLines(text: string, width: number, limit = Infinity): TerminalSpan[][] {
+/** `isBroken` is false for text the engine's `Markdown` draws whole when it fits, which has no line break after a URL. */
+export function terminalTextLines(text: string, width: number, limit = Infinity, isBroken = true): TerminalSpan[][] {
   if (!text) return []
-  const spans = parseInline(text)
+  const parsed = parseInline(text)
+  const plain = isBroken ? breakAfterUrls(parsed) : parsed
+  const spans = breakAfterLinks(plain, isBroken)
   const fallback = spans.map(span => {
     if (!span.link) return span
     const { link, ...plain } = span
@@ -92,7 +95,7 @@ export function terminalTextLines(text: string, width: number, limit = Infinity)
 
   return links > 0 && budget > limit
     ? terminalSpanLines(
-        spans.map(({ link: _link, ...span }) => span),
+        plain.map(({ link: _link, ...span }) => span),
         width,
         limit,
       )

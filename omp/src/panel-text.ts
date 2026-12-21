@@ -1,5 +1,5 @@
 import { cellWidth, closeOpenLink, cutForEllipsis, cutToCells, OSC8 } from '../../hooks/text'
-import { parseInline } from '../../hooks/inline'
+import { breakAfterUrls, parseInline, urlBreaks } from '../../hooks/inline'
 
 const ANSI = new RegExp(`\\x1b\\[[0-9;]*m|${OSC8.source}`, 'g')
 const ANSI_SPLIT = new RegExp(`(\\x1b\\[[0-9;]*m|${OSC8.source})`, 'g')
@@ -107,7 +107,7 @@ export function indentedLinks(
   const lines: { text: string; url?: string }[][] = [[]]
   let used = 0
   let hasSpace = false
-  for (const span of parseInline(text)) {
+  for (const span of link ? breakAfterUrls(parseInline(text)) : urlBreaks(text)) {
     const value = span.link && !link ? `${span.text} (${span.link})` : span.text
     for (const part of value.split(/(\n|[^\S\n]+)/).filter(Boolean)) {
       if (part === '\n') {
