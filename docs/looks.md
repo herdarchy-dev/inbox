@@ -4,7 +4,7 @@ Status: current. Read this before you change the UI or a business rule.
 
 The inbox has five looks: `terminal`, `desktop`, `codex`, `omp` and `herdr`. A look is one way the inbox is drawn, and `GLOSSARY.md` defines it with host, shared module, adapter and difference on purpose. The rule is that shared modules decide and adapters draw. If a rule decides what a row says, which action leads, when a tab counts as empty or what text appears, it lives in a shared module. An adapter decides only how its look draws that. The plan for finishing this split is `docs/plans/three-looks.md`.
 
-Inline Markdown links use `hooks/inline.ts` for parsing and href validation in asks, task steps, options, feedback, outcomes, and finding titles and details. Each look draws a native link where its host supports one, and otherwise keeps readable label text; the OMP terminal capability is recorded under "Differences on purpose".
+Inline Markdown links use `hooks/inline.ts` for parsing and href validation in asks, task steps, options, feedback, outcomes, and finding titles and details. Each look draws a native link where its host supports one, and otherwise keeps readable label text; where a look draws URL text, `breakAfterLinks` and `breakAfterUrls` end the line after it, so text written straight after a URL never joins it; the OMP terminal capability is recorded under "Differences on purpose".
 
 Question and task explanations live in `Item.detail`, are carried to each renderer as `RowView.detail`, and survive inbox-model updates. Only the agent's `record` call sets or replaces this field.
 
@@ -42,6 +42,7 @@ A difference is on purpose when a look cannot do something or the product decide
 
 | Look | Terminal | Codex and omp | Reason |
 | --- | --- | --- | --- |
+| Line after a URL | Ends the line after every link, after a bare URL that non-ASCII text follows, and after a URL that ends a code or bold span that text follows, whether or not the host draws OSC 8 (the mod cannot tell). | omp ends it after a link only when it draws `label (url)`, and after a bare or span-ending URL always. Codex draws an anchor, so none. | Only the terminal and omp draw URL text next to following text. PR thread comments and document reports go through the engine's `Markdown` and keep their text as written. A URL that ASCII text follows has no boundary to cut at. A raw non-ASCII character ends a URL there, so write such a URL percent-encoded. |
 | Timeline header width | Fills the progress card's inner width. | Keeps the 28-cell header; draws row bars at every width. | Codex and omp keep the 28-cell header ([code](https://github.com/shunk031/inbox/blob/a1f176749abbd5b6b149f9a334c8500a3ed9873b/hooks/timeline-page.ts#L268)) and draw row bars at every width, as before. Adopting the card-width header and shared row-bar cutoff is tracked in [shunk031/inbox#83](https://github.com/shunk031/inbox/issues/83). |
 | Missing background and effect markers | Terminal and desktop show muted `No background given` and `No effect given` lines. Codex, omp and Herdr do not draw these markers yet. |
 

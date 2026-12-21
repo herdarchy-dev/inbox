@@ -47,6 +47,8 @@ export type Row = {
   isMarkDone?: boolean
   title: string
   titleContent?: RenderElement[]
+  /** The title as the terminal draws it, with its line breaks after links, to count its lines. */
+  titleText?: string
   titleAfter?: string
   at?: number
   subtitle?: JSX.Element

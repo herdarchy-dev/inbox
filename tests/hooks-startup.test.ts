@@ -1,8 +1,92 @@
-import { expect, mock, test } from 'claude-code/testing'
-import type { PromptOrigin } from 'claude-code'
+import { expect, mock, test, type Engine } from 'claude-code/testing'
+import type { On, PromptOrigin } from 'claude-code'
 import { DARK_TONES } from '../hooks/tones'
+import { taskTreeExport } from '../hooks/task-projection'
+import type { Item } from '../types'
 import { w, world } from './hooks-world'
 import { BAND, PANE, SAVED_SESSION } from './hooks-helpers'
+
+const HANDOFF = '/tmp/open-asks.json'
+const carriedQuestion: Item = {
+  id: 'i8',
+  kind: 'question',
+  label: '1',
+  ask: 'Choose the release channel',
+  context: 'The outgoing session was preparing a release.',
+  detail: 'The stable channel reaches all users.',
+  options: ['Stable', 'Preview'],
+  rec: 'Stable',
+  recReason: 'It is ready for general use.',
+  optionDescriptions: { Stable: 'Ships to everyone' },
+  helps: [],
+  turn: 4,
+  at: 900_000,
+  from: 'record',
+}
+const carriedTask: Item = {
+  ...carriedQuestion,
+  id: 'i12',
+  kind: 'task',
+  ask: 'Publish the release notes',
+  label: null,
+  options: [],
+  rec: null,
+  recReason: undefined,
+  optionDescriptions: undefined,
+}
+
+/** A handoff snapshot from an outgoing session that still has one open question, one open task and a closed ask. */
+function handoffWorld($: Engine, on: On) {
+  const prompts: string[] = []
+  world($, on, prompts, { HOME: '/home/test', INBOX_TASK_TREE_HANDOFF: HANDOFF })
+  w.files = [HANDOFF]
+  w.written[HANDOFF] = JSON.stringify(
+    taskTreeExport('outgoing-session', [], [], 950_000, [carriedQuestion, carriedTask]),
+  )
+  return prompts
+}
+
+test('a fresh startup shows the handoff asks once, under their ids, and a reload adds no copies', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  handoffWorld($, on)
+
+  await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ text: /Choose the release channel/ })).toBeDefined()
+  expect(await pane.find({ text: /Publish the release notes/ })).toBeDefined()
+  const carried = [
+    { ...carriedQuestion, turn: -1 },
+    { ...carriedTask, turn: -1 },
+  ]
+  const saved = () => JSON.parse(w.stored.get('s:session-1')!)
+  expect(saved().ledger.items).toEqual(carried)
+  expect(saved().ledger.closed).toEqual([])
+  expect(saved().ledger.nextId).toBe(13)
+  expect(saved().askHandoffSources).toEqual(['outgoing-session'])
+
+  await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(saved().ledger.items).toEqual(carried)
+})
+
+test('a fresh conversation with earlier turns still catches up after the handoff adds its asks', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const prompts = handoffWorld($, on)
+  on('session.turns', () => ({ value: 2 }))
+  on('model.fork', () => ({ value: { isAnswered: false as const, reason: 'nothing-to-fork' as const } }))
+  const said = (role: 'user' | 'assistant', text: string) => ({ role, text, toolUses: [] as never[] })
+  w.transcriptRows = [said('user', 'Add a greeting CLI.'), said('assistant', '1. Node or Python? 2. Name it greet?')]
+
+  await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  expect(prompts.some(p => p.includes('<conversation>'))).toBe(true)
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ text: /Choose the release channel/ })).toBeDefined()
+  expect(await pane.find({ text: /Use Node or Python\?/ })).toBeDefined()
+})
 
 test('tools the engine refuses show an error banner on every tab, and the mod still loads the conversation', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })

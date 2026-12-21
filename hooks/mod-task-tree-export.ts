@@ -29,7 +29,8 @@ export function modTaskTreeExport(deps: {
     if (
       exported.has(sessionId) &&
       before.taskTree === session.taskTree &&
-      before.taskStatusMismatches === session.taskStatusMismatches
+      before.taskStatusMismatches === session.taskStatusMismatches &&
+      before.ledger.items === session.ledger.items
     )
       return null
     try {
@@ -38,7 +39,13 @@ export function modTaskTreeExport(deps: {
       const savedAt = await deps.now()
       const root = home.replace(/\/+$/, '')
       const path = `${root}/.local/state/inbox/task-tree/${sessionFile(sessionId)}`
-      const projection = taskTreeExport(sessionId, session.taskTree, session.taskStatusMismatches, savedAt)
+      const projection = taskTreeExport(
+        sessionId,
+        session.taskTree,
+        session.taskStatusMismatches,
+        savedAt,
+        session.ledger.items,
+      )
       await writeProjectionAtomically(path, `${JSON.stringify(projection, null, 2)}\n`, files)
       exported.add(sessionId)
       return projection

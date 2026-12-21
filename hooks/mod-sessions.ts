@@ -11,6 +11,7 @@ import { SETTLED_MS, type Holds } from './timing'
 import { taskReminderSession } from './task-reminder'
 import { taskTreeFromStatus } from './task-tree'
 import { taskTreeWithReports } from './task-report'
+import type { TaskTreeHandoff } from './task-projection'
 
 /** The drawn conversation's session. `revision` counts its writes, so a write computed from an older one is retried. */
 export type ModSession = Session & { revision: number }
@@ -144,8 +145,30 @@ export function withPersonLine<S extends Session>(s: S, line: string): S {
   return { ...s, turn: { ...s.turn, person: s.turn.person === null ? line : `${s.turn.person}\n\n${line}` } }
 }
 
-export const withHandoffTree = <S extends Session>(s: S, taskTree: S['taskTree']): S =>
-  s.taskTree.length === 0 ? { ...s, taskTree } : s
+/**
+ * Gives an empty task tree the handoff's tasks, and adds its open asks once per source session; the source stays marked
+ * after the recipient closes them. An ask's turn counted the outgoing session's prompts, and the mod compares it with
+ * this session's turns, so the asks count back from -1 in their old order, before this session's first prompt.
+ */
+export function withTaskTreeHandoff<S extends Session>(s: S, handoff: TaskTreeHandoff): S {
+  const taskTree = handoff.tree && s.taskTree.length === 0 ? handoff.tree : s.taskTree
+  const isNewSource = handoff.asks.length > 0 && !s.askHandoffSources.includes(handoff.sourceSessionId)
+  if (taskTree === s.taskTree && !isNewSource) return s
+  const held = new Set(s.ledger.items.map(item => item.id))
+  const carried = isNewSource ? handoff.asks.filter(item => !held.has(item.id)) : []
+  const lastTurn = Math.max(...carried.map(item => item.turn))
+  const asks = carried.map(item => ({ ...item, turn: item.turn - lastTurn - 1 }))
+  const nextId = asks.reduce(
+    (next, item) => Math.max(next, Number(/^i(\d+)$/.exec(item.id)?.[1] ?? 0) + 1),
+    s.ledger.nextId,
+  )
+  return {
+    ...s,
+    taskTree,
+    askHandoffSources: isNewSource ? [...s.askHandoffSources, handoff.sourceSessionId] : s.askHandoffSources,
+    ledger: asks.length > 0 ? { ...s.ledger, items: [...s.ledger.items, ...asks], nextId } : s.ledger,
+  }
+}
 
 export const needsSessionCatchUp = (
   isEmpty: boolean,

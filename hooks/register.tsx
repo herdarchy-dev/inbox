@@ -41,7 +41,7 @@ import {
   type SentBy,
 } from './session-turns'
 import { emptySession, upgradeSession, type SavedSession } from './session-files'
-import { modTaskProjection, type ModTaskProjection } from './mod-task-projection'
+import { applyModTaskHandoff, modTaskProjection, type ModTaskProjection } from './mod-task-projection'
 import { readTaskReportQueueFromHost, taskTextFacts } from './task-report'
 import { runModTool } from './mod-task-run'
 import { postToolReminder, toolCallReminder, withToolCallReminder } from './mod-task-reminder'
@@ -174,7 +174,7 @@ import {
   openRowIds,
   prRowIds,
 } from './arrivals'
-import { parseInline } from './inline'
+import { urlBreaks } from './inline'
 import {
   DESKTOP_OFFSET_ROUNDING,
   DESKTOP_ROW_PAD,
@@ -272,7 +272,6 @@ import {
   type SavedRecord,
   updating,
   withDialog,
-  withHandoffTree,
   withLoadedToolFields,
   withPersonLine,
   withoutDialog,
@@ -2290,16 +2289,19 @@ async function applyConversation(
     )) === id
   if (!isLoading()) return
   if (saved !== null) await bringBack($, parent ?? saved.session, isLoading, parent !== undefined)
+  let wasBlank: boolean | null = null
   if (isLoading() && isFresh && saved && !saved.session && !parent) {
     const owner = currentOwner()
-    await taskProjection?.applyHandoff(
+    wasBlank = await applyModTaskHandoff(
+      taskProjection,
       id,
-      async () => !isLoading() || (await read($, SESSION)).taskTree.length > 0,
-      t => (isLoading() ? commit($, owner, s => withHandoffTree(s, t)) : Promise.resolve()),
+      isLoading,
+      () => read($, SESSION),
+      change => commit($, owner, change),
     )
   }
   const { ledger, presence } = await read($, SESSION)
-  const needsCatchUp = needsSessionCatchUp(isBlankLedger(ledger), presence, isUnread, turns)
+  const needsCatchUp = needsSessionCatchUp(wasBlank ?? isBlankLedger(ledger), presence, isUnread, turns)
   if (!isLoading()) return
   if (needsCatchUp) await catchUpNow($)
   void publishStatus($)
@@ -3177,7 +3179,7 @@ export const register: Register = on => {
     const prViews = shownPrs.map(x => x.pr)
     const pal = paletteFor(theme, look)
     const inlineText = (text: string) =>
-      parseInline(text).map((s, n) =>
+      urlBreaks(text, look === 'terminal').map((s, n) =>
         s.link ? (
           <Link key={String(n)} href={s.link} label={s.text} />
         ) : (

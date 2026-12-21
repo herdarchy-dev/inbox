@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-16T17:02:48.922Z. 230794 characters follow.
+// Built at 2026-12-21T01:35:12.911Z. 231174 characters follow.
 
 // src/main.ts
 import { View, div as div5 } from "gpui-kit";
@@ -292,6 +292,9 @@ function parseInline(text, outer = {}) {
 function linkLabel(text) {
   return parseInline(text).map((span) => span.text).join("");
 }
+var URL_CHARS = "A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%";
+var URL_THEN_WIDE = new RegExp(`(https?://[${URL_CHARS}]+)(?=[^\\s\\x00-\\x7f])`, "g");
+var BARE_URL_END = new RegExp(`https?://[${URL_CHARS}]+$`);
 
 // ../hooks/ask-match.ts
 var MAX_UNRECORDED_DECISIONS = 12;
@@ -2726,6 +2729,7 @@ function emptySession() {
   return {
     ledger: EMPTY,
     taskTree: [],
+    askHandoffSources: [],
     taskTreeProjectionVersion: 0,
     taskTreeProjectionInvalidAt: null,
     taskTreeProjectionInvalidReported: false,
@@ -2804,6 +2808,7 @@ function sessionFields(saved, views) {
   return {
     ledger,
     taskTree,
+    askHandoffSources: Array.isArray(saved.askHandoffSources) ? [...new Set(saved.askHandoffSources.filter((id) => typeof id === "string"))] : [],
     taskTreeProjectionVersion: Number.isSafeInteger(saved.taskTreeProjectionVersion) && saved.taskTreeProjectionVersion >= 0 ? saved.taskTreeProjectionVersion : 0,
     taskTreeProjectionInvalidAt: Number.isSafeInteger(saved.taskTreeProjectionInvalidAt) && saved.taskTreeProjectionInvalidAt >= 0 ? saved.taskTreeProjectionInvalidAt : null,
     taskTreeProjectionInvalidReported: saved.taskTreeProjectionInvalidReported === true,
